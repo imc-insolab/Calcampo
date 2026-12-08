@@ -93,6 +93,7 @@ class Sesion:
         # Condiciones de la medición (Ocean atribuye la deriva al tiempo y al ambiente)
         self.condiciones = {"fibra": "", "ranura": "", "horas_lampara": None, "temperatura_ambiente_c": None}
         self._hilo: threading.Thread | None = None
+        self.resoluciones: dict[str, dict] = {}  # por número de serie
         self._vivo = {"n": 0, "cuentas": None, "tiempo_us": None, "promedios": None, "hora": None}
 
     # -- espectro en tiempo real -----------------------------------------
@@ -151,6 +152,7 @@ class Sesion:
                 "saturacion": info.saturacion,
                 "avisos": list(info.avisos),
             },
+            "resolucion": None if info is None else self._resolucion(info),
             "grupos": [] if not self.plan else [
                 {"tiempo_ms": g.tiempo_us / 1000, "promedios": g.promedios, "picos": len(g.pixeles_picos)}
                 for g in self.plan.grupos
@@ -162,6 +164,34 @@ class Sesion:
             "condiciones": self.condiciones,
             "resultados": self.resultados,
             "coeficientes_cambiados": self._coeficientes_cambiados(),
+        }
+
+    def _resolucion(self, info) -> dict:
+        """Resolución del equipo: la medida con la lámpara y, mientras tanto, el límite por píxeles."""
+        lam = info.longitudes_onda
+        dispersion = float(abs(lam[-1] - lam[0]) / max(len(lam) - 1, 1))
+        datos = {
+            "dispersion_nm_px": dispersion,
+            # Con ~2,5 píxeles por FWHM como mínimo (muestreo de Nyquist), sin contar la ranura.
+            "limite_pixeles_nm": 2.5 * dispersion,
+            "medida": self.resoluciones.get(info.numero_serie),
+        }
+        return datos
+
+    def _registrar_resolucion(self, resultado) -> None:
+        lineas = [c for c in resultado.comparaciones if c.estado == "normal"]
+        if not lineas or resultado.resolucion_medida_nm is None:
+            return
+        fwhm = np.array([c.fwhm_nm for c in lineas])
+        ref = np.array([c.referencia_nm for c in lineas])
+        self.resoluciones[self.equipo.info.numero_serie] = {
+            "fwhm_nm": float(resultado.resolucion_medida_nm),
+            "fwhm_min_nm": float(fwhm.min()),
+            "fwhm_max_nm": float(fwhm.max()),
+            "lineas": int(len(lineas)),
+            "rango_nm": [float(ref.min()), float(ref.max())],
+            "por_linea": [{"referencia_nm": float(r), "fwhm_nm": float(f)} for r, f in zip(ref, fwhm)],
+            "fecha": datetime.now().isoformat(timespec="seconds"),
         }
 
     def espectro(self, tipo: str) -> dict | None:
@@ -334,6 +364,7 @@ class Sesion:
                 self.equipo.lampara_encendida = True
         medicion = combinar(self.equipo, self.plan, self.config_medicion)
         resultado = analizar_medicion(medicion, self.config)
+        self._registrar_resolucion(resultado)
         datos = resultado_a_dict(resultado)
         datos["fecha"] = datetime.now().isoformat(timespec="seconds")
         datos["grupos"] = medicion.espectro.metadatos["grupos"]

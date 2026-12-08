@@ -48,6 +48,9 @@
   .hallazgo { border-left: 4px solid; padding: 6px 10px; margin: 6px 0; border-radius: 4px; font-size: .92rem; }
   .hallazgo.error { border-color: var(--mal); background: var(--mal-fondo); color: var(--texto); }
   .hallazgo.advertencia { border-color: var(--aviso); background: var(--aviso-fondo); }
+  .resol { background: var(--primario-claro); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+  .resol small { display: block; color: var(--primario); font-size: .78rem; font-weight: 600; }
+  .resol b { font-size: 1.15rem; }
   .avisos { color: var(--suave); font-size: .85rem; padding-left: 18px; }
   .metricas { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; }
   .metricas div { background: #f6f8fa; border-radius: 8px; padding: 8px 10px; }
@@ -90,6 +93,7 @@
     </div>
     <div id="equipo-con" class="oculto">
       <dl class="dato" id="equipo-datos"></dl>
+      <div class="resol"><small>Resolución del equipo</small><div id="equipo-resol"></div></div>
       <ul class="avisos" id="equipo-avisos"></ul>
       <details style="margin-top:10px">
         <summary>Tolerancia y resolución</summary>
@@ -252,6 +256,10 @@ function pintar(e) {
       <dt>Modelo</dt><dd>${esc(q.modelo || "—")}</dd>
       <dt>Rango</dt><dd>${fmt(q.rango_nm[0], 1)} – ${fmt(q.rango_nm[1], 1)} nm · ${q.n_pixeles} píxeles</dd>
       <dt>Coeficientes</dt><dd style="word-break:break-all">${q.coeficientes.map(c => exp(c)).join("<br>")}</dd>`;
+    const res = e.resolucion, med = res.medida;
+    $("equipo-resol").innerHTML = med
+      ? `<b>${fmt(med.fwhm_nm, 2)} nm</b> (FWHM mediana)<br><span class="nota">Medida con ${med.lineas} líneas de ${fmt(med.rango_nm[0], 0)} a ${fmt(med.rango_nm[1], 0)} nm · entre ${fmt(med.fwhm_min_nm, 2)} y ${fmt(med.fwhm_max_nm, 2)} nm según la zona · dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel</span>`
+      : `<b>Por medir</b><br><span class="nota">Se determina con el ancho de las líneas de la lámpara en la primera medición. Dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel; con este detector no puede ser mejor que ≈ ${fmt(res.limite_pixeles_nm, 2)} nm (la ranura y la fibra la empeoran).</span>`;
     $("equipo-avisos").innerHTML = q.avisos.map(a => `<li>${esc(a)}</li>`).join("");
     if (document.activeElement !== $("c-factor")) $("c-factor").value = e.config.factor_tolerancia;
     if (document.activeElement !== $("c-resol")) $("c-resol").value = e.config.resolucion_esperada_nm ?? "";

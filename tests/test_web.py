@@ -111,3 +111,16 @@ def test_espectro_en_vivo(servidor):
             break
         time.sleep(0.01)
     assert vistos and max(vistos) >= 3  # varias adquisiciones durante la exploración y la medición
+
+
+def test_resolucion_del_equipo(servidor):
+    base, _ = servidor
+    e = llamar(base, "/api/conectar", {"simulado": True})
+    r = e["resolucion"]
+    assert r["medida"] is None and r["dispersion_nm_px"] > 0 and r["limite_pixeles_nm"] > r["dispersion_nm_px"]
+    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/oscuro", {}); e = esperar(base)
+    m = e["resolucion"]["medida"]
+    # El simulador tiene FWHM de 3 píxeles
+    assert m["fwhm_nm"] == pytest.approx(3 * r["dispersion_nm_px"], rel=0.15)
+    assert m["lineas"] > 10 and m["fwhm_min_nm"] <= m["fwhm_nm"] <= m["fwhm_max_nm"]
