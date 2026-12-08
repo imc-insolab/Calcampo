@@ -73,6 +73,8 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                 self.wfile.write(cuerpo)
             elif ruta == "/api/estado":
                 self._json(sesion.estado())
+            elif ruta == "/api/en_vivo":
+                self._json(sesion.en_vivo())
             elif ruta.startswith("/api/espectro/"):
                 datos = sesion.espectro(ruta.rsplit("/", 1)[1])
                 self._json(datos or {}, HTTPStatus.OK if datos else HTTPStatus.NOT_FOUND)

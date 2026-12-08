@@ -93,6 +93,45 @@ class Sesion:
         # Condiciones de la medición (Ocean atribuye la deriva al tiempo y al ambiente)
         self.condiciones = {"fibra": "", "ranura": "", "horas_lampara": None, "temperatura_ambiente_c": None}
         self._hilo: threading.Thread | None = None
+        self._vivo = {"n": 0, "cuentas": None, "tiempo_us": None, "promedios": None, "hora": None}
+
+    # -- espectro en tiempo real -----------------------------------------
+    def _observar(self, equipo):
+        """Registra cada espectro que adquiere el equipo, para mostrarlo en vivo."""
+        configurar, adquirir = equipo.configurar, equipo.adquirir
+        ajustes = {}
+
+        def configurar_obs(tiempo_us, promedios):
+            ajustes.update(tiempo_us=int(tiempo_us), promedios=int(promedios))
+            configurar(tiempo_us, promedios)
+
+        def adquirir_obs():
+            y = adquirir()
+            self._vivo = {"n": self._vivo["n"] + 1, "cuentas": y, "hora": datetime.now().isoformat(timespec="seconds"),
+                          "tiempo_us": ajustes.get("tiempo_us"), "promedios": ajustes.get("promedios")}
+            return y
+
+        equipo.configurar, equipo.adquirir = configurar_obs, adquirir_obs
+        return equipo
+
+    def en_vivo(self, puntos: int = 700) -> dict:
+        v = self._vivo
+        datos = {"n": v["n"], "adquiriendo": self.etapa == TRABAJANDO, "mensaje": self.mensaje,
+                 "tiempo_ms": None if v["tiempo_us"] is None else v["tiempo_us"] / 1000,
+                 "promedios": v["promedios"], "hora": v["hora"]}
+        if v["cuentas"] is None or not self.equipo:
+            return datos
+        y = np.asarray(v["cuentas"], float)
+        lam = self.equipo.info.longitudes_onda
+        paso = max(1, len(y) // puntos)
+        idx = np.arange(0, len(y), paso)
+        datos.update({
+            "saturacion": float(self.equipo.info.saturacion),
+            "maximo": float(y.max()),
+            "lambda_nm": [round(float(lam[i]), 2) for i in idx],
+            "cuentas": [round(float(y[i: i + paso].max()), 1) for i in idx],
+        })
+        return datos
 
     # -- consulta -------------------------------------------------------
     def estado(self) -> dict:
@@ -163,9 +202,9 @@ class Sesion:
                 if simulado:
                     opciones = {"coef_equipo": (340.4, 0.36, -1.5e-5, -1.0e-9)}
                     opciones.update(opciones_simulador)
-                    self.equipo = EquipoSimulado(**opciones)
+                    self.equipo = self._observar(EquipoSimulado(**opciones))
                 else:
-                    self.equipo = EquipoOceanDirect(numero_serie)
+                    self.equipo = self._observar(EquipoOceanDirect(numero_serie))
             except SinEquipo as e:
                 self.etapa, self.error, self.mensaje = SIN_EQUIPO, str(e), "No se pudo conectar el equipo."
                 return
@@ -199,7 +238,7 @@ class Sesion:
             coef = inicial["coeficientes_recomendados"] if inicial and inicial["coeficientes_recomendados"] else None
             with self._candado:
                 self._exigir_libre()
-                self.equipo = EquipoSimulado(coef_reales=reales, coef_equipo=coef or reales)
+                self.equipo = self._observar(EquipoSimulado(coef_reales=reales, coef_equipo=coef or reales))
         else:
             if self.etapa != LIBERADO:
                 self.liberar()

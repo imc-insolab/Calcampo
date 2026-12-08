@@ -68,6 +68,8 @@
   .girando { display: inline-block; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent;
              border-radius: 50%; animation: g .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
   @keyframes g { to { transform: rotate(360deg); } }
+  .vivo-punto { width: 10px; height: 10px; border-radius: 50%; background: #c62828; display: inline-block; animation: p 1.2s ease-in-out infinite; }
+  @keyframes p { 50% { opacity: .25; } }
   details summary { cursor: pointer; color: var(--primario); font-weight: 600; }
   .oculto { display: none !important; }
   .nota { font-size: .85rem; color: var(--suave); margin: 8px 0 0; }
@@ -116,6 +118,13 @@
     <p class="error oculto" id="error"></p>
     <button id="b-accion"></button>
     <p class="nota" id="grupos"></p>
+  </section>
+
+  <section id="sec-vivo" class="oculto">
+    <h2><span class="vivo-punto"></span> Espectro en tiempo real</h2>
+    <p class="nota" id="vivo-info" style="margin:0 0 8px"></p>
+    <svg id="graf-vivo" viewBox="0 0 600 240" role="img" aria-label="Último espectro adquirido por el equipo"></svg>
+    <p class="nota">Cuentas crudas del último espectro adquirido; la línea roja es la saturación del detector. Cada tiempo de integración se ajusta para un grupo de picos, así que es normal que en los tiempos largos saturen los picos más fuertes (esos se miden en otro tiempo).</p>
   </section>
 
   <section id="sec-inicial" class="oculto">
@@ -177,9 +186,53 @@ async function accion(ruta, datos = {}) {
   vigilar();
 }
 
+let temporizadorVivo = null, ultimoVivo = -1;
 function vigilar() {
   clearTimeout(temporizador);
-  if (estado && estado.etapa === "trabajando") temporizador = setTimeout(actualizar, 800);
+  if (estado && estado.etapa === "trabajando") {
+    temporizador = setTimeout(actualizar, 800);
+    if (!temporizadorVivo) vivo();
+  }
+}
+
+async function vivo() {
+  temporizadorVivo = null;
+  try {
+    const v = await api("/api/en_vivo");
+    if (v.cuentas && v.n !== ultimoVivo) { ultimoVivo = v.n; dibujarVivo(v); }
+    if (v.cuentas) {
+      const pct = v.saturacion ? Math.round(100 * v.maximo / v.saturacion) : null;
+      $("vivo-info").textContent = `${v.adquiriendo ? esc(v.mensaje) + " · " : "Última adquisición · "}`
+        + `${v.tiempo_ms == null ? "" : fmt(v.tiempo_ms, 1) + " ms × " + v.promedios + " · "}`
+        + `máximo ${Math.round(v.maximo)} cuentas${pct == null ? "" : " (" + pct + " % de saturación)"} · #${v.n}`;
+    }
+    $("sec-vivo").classList.toggle("oculto", !v.cuentas);
+    $("sec-vivo").querySelector(".vivo-punto").style.visibility = v.adquiriendo ? "visible" : "hidden";
+    if (v.adquiriendo) temporizadorVivo = setTimeout(vivo, 500);
+  } catch { temporizadorVivo = setTimeout(vivo, 1500); }
+}
+
+function dibujarVivo(v) {
+  const W = 600, H = 240, m = { i: 46, d: 10, a: 10, b: 28 };
+  const x0 = v.lambda_nm[0], x1 = v.lambda_nm[v.lambda_nm.length - 1];
+  const ymin = Math.min(0, ...v.cuentas), ymax = Math.max(v.maximo * 1.08, 1);
+  const X = x => m.i + (x - x0) / (x1 - x0) * (W - m.i - m.d);
+  const Y = y => H - m.b - (y - ymin) / (ymax - ymin) * (H - m.a - m.b);
+  let s = "";
+  const paso = Math.pow(10, Math.floor(Math.log10((x1 - x0) / 5)));
+  const inc = (x1 - x0) / paso > 10 ? paso * 2 : paso;
+  for (let x = Math.ceil(x0 / inc) * inc; x <= x1; x += inc)
+    s += `<line x1="${X(x)}" x2="${X(x)}" y1="${m.a}" y2="${H - m.b}" stroke="#eef1f4"/><text x="${X(x)}" y="${H - 9}" font-size="11" text-anchor="middle" fill="#5b6876">${Math.round(x)}</text>`;
+  for (const f of [0, 0.5, 1]) {
+    const y = ymin + f * (ymax - ymin);
+    s += `<text x="${m.i - 4}" y="${Y(y) + 4}" font-size="10" text-anchor="end" fill="#5b6876">${Math.round(y)}</text>`;
+  }
+  if (v.saturacion && v.saturacion <= ymax)
+    s += `<line x1="${m.i}" x2="${W - m.d}" y1="${Y(v.saturacion)}" y2="${Y(v.saturacion)}" stroke="#b3261e" stroke-dasharray="5 4"/>`;
+  const pts = v.lambda_nm.map((x, i) => `${X(x).toFixed(1)},${Y(v.cuentas[i]).toFixed(1)}`).join(" ");
+  s += `<polyline points="${pts}" fill="none" stroke="#0f3d5c" stroke-width="1.2" stroke-linejoin="round"/>`;
+  s += `<line x1="${m.i}" x2="${W - m.d}" y1="${H - m.b}" y2="${H - m.b}" stroke="#8a94a0"/>`;
+  $("graf-vivo").innerHTML = s;
 }
 
 async function actualizar() {
@@ -338,7 +391,7 @@ $("b-config").onclick = () => accion("/api/configurar", {
 $("b-liberar").onclick = () => accion("/api/liberar");
 $("b-releer").onclick = () => accion("/api/releer");
 $("b-reiniciar").onclick = () => { graficados = {}; accion("/api/reiniciar"); };
-actualizar();
+actualizar().then(vivo);
 </script>
 </body>
 </html>

@@ -92,3 +92,22 @@ def test_sin_luz_se_informa(servidor):
     assert e["etapa"] == "listo_lampara"
     codigos = {h["codigo"] for h in e["resultados"]["inicial"]["hallazgos"]}
     assert "sin_luz" in codigos
+
+
+def test_espectro_en_vivo(servidor):
+    base, _ = servidor
+    assert "cuentas" not in llamar(base, "/api/en_vivo")
+    llamar(base, "/api/conectar", {"simulado": True})
+    llamar(base, "/api/lampara", {})
+    vistos = set()
+    fin = time.time() + 30
+    while time.time() < fin:
+        v = llamar(base, "/api/en_vivo")
+        if "cuentas" in v:
+            vistos.add(v["n"])
+            assert len(v["cuentas"]) == len(v["lambda_nm"]) > 100
+            assert v["tiempo_ms"] > 0 and v["saturacion"] == 65535
+        if not v["adquiriendo"] and vistos:
+            break
+        time.sleep(0.01)
+    assert vistos and max(vistos) >= 3  # varias adquisiciones durante la exploración y la medición
