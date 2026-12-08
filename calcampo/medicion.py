@@ -190,6 +190,10 @@ def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicio
         promedios = int(min(max(promedios, 1), cfg.promedios_max, limite_tiempo))
         necesidades.append((p.pixel, t_pico, promedios))
 
+    # ¿La lámpara ya está estable? Se repite la primera lectura y se compara.
+    hallazgos += diagnostico.revisar_calentamiento(y0, _medir(equipo, t0), info.saturacion)
+    avisos += [h.mensaje for h in hallazgos if h.codigo == "lampara_calentando"]
+
     # Agrupación: se ordena por tiempo y se juntan los que caben en el factor;
     # el grupo usa el tiempo más corto (ninguno satura) y los promedios mayores.
     grupos: list[Grupo] = []

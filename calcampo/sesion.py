@@ -1,0 +1,320 @@
+"""Estado de una verificación en campo, independiente de la interfaz.
+
+Una sesión guía el flujo:
+
+    conectar → medir lámpara → medir oscuro → resultado inicial
+             → (el usuario ingresa los coeficientes) → releer equipo
+             → medir lámpara → medir oscuro → resultado de verificación
+
+Las mediciones tardan, así que corren en un hilo; la interfaz consulta
+`estado()` para ver el avance.
+"""
+
+from __future__ import annotations
+
+import threading
+import traceback
+from datetime import datetime
+
+import numpy as np
+
+from .calibracion import Configuracion, Resultado
+from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
+from .medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
+
+# Etapas
+SIN_EQUIPO = "sin_equipo"
+LISTO_LAMPARA = "listo_lampara"  # equipo conectado, esperando medir la lámpara
+LISTO_OSCURO = "listo_oscuro"  # lámpara medida, esperando que la apaguen
+TRABAJANDO = "trabajando"
+RESULTADO = "resultado"
+LIBERADO = "liberado"  # equipo cerrado para que el usuario ingrese los coeficientes
+
+INICIAL = "inicial"
+VERIFICACION = "verificacion"
+
+
+def _f(x):
+    return None if x is None else float(x)
+
+
+def resultado_a_dict(r: Resultado) -> dict:
+    return {
+        "numero_serie": r.numero_serie,
+        "veredicto": r.veredicto,
+        "resolucion_medida_nm": _f(r.resolucion_medida_nm),
+        "resolucion_esperada_nm": _f(r.resolucion_esperada_nm),
+        "tolerancia_nm": _f(r.tolerancia_nm),
+        "rms_actual_nm": _f(r.rms_actual_nm),
+        "rms_nuevo_nm": _f(r.rms_nuevo_nm),
+        "cobertura": _f(r.cobertura),
+        "orden_correccion": r.orden_correccion,
+        "r2": _f(r.r2),
+        "error_estandar_nm": _f(r.error_estandar_nm),
+        "coeficientes_actuales": [float(c) for c in r.coeficientes_actuales[:4]],
+        "coeficientes_recomendados": (
+            None if r.coeficientes_recomendados is None else [float(c) for c in r.coeficientes_recomendados[:4]]
+        ),
+        "lineas": [
+            {
+                "referencia_nm": c.referencia_nm,
+                "elemento": c.elemento,
+                "pixel": c.pixel,
+                "medida_nm": c.medida_nm,
+                "desviacion_nm": c.desviacion_nm,
+                "desviacion_nueva_nm": _f(c.desviacion_nueva_nm),
+                "fwhm_nm": c.fwhm_nm,
+                "snr": float(c.snr),
+                "estado": c.estado,
+                "pasa": c.pasa,
+            }
+            for c in r.comparaciones
+        ],
+        "hallazgos": [{"codigo": h.codigo, "gravedad": h.gravedad, "mensaje": h.mensaje} for h in r.hallazgos],
+        "avisos": list(r.avisos),
+    }
+
+
+class Sesion:
+    def __init__(self):
+        self._candado = threading.Lock()
+        self.equipo = None
+        self.simulado = False
+        self.etapa = SIN_EQUIPO
+        self.tipo = INICIAL
+        self.mensaje = "Conecte el espectrómetro."
+        self.error: str | None = None
+        self.plan = None
+        self.medicion = None
+        self.resultados: dict[str, dict] = {}
+        self.espectros: dict[str, dict] = {}
+        self.config = Configuracion()
+        self.config_medicion = ConfigMedicion()
+        # Condiciones de la medición (Ocean atribuye la deriva al tiempo y al ambiente)
+        self.condiciones = {"fibra": "", "ranura": "", "horas_lampara": None, "temperatura_ambiente_c": None}
+        self._hilo: threading.Thread | None = None
+
+    # -- consulta -------------------------------------------------------
+    def estado(self) -> dict:
+        info = self.equipo.info if self.equipo else None
+        return {
+            "etapa": self.etapa,
+            "tipo": self.tipo,
+            "mensaje": self.mensaje,
+            "error": self.error,
+            "simulado": self.simulado,
+            "equipo": None if info is None else {
+                "numero_serie": info.numero_serie,
+                "modelo": info.modelo,
+                "n_pixeles": info.n_pixeles,
+                "rango_nm": [float(info.longitudes_onda.min()), float(info.longitudes_onda.max())],
+                "coeficientes": [float(c) for c in info.coeficientes[:4]],
+                "saturacion": info.saturacion,
+                "avisos": list(info.avisos),
+            },
+            "grupos": [] if not self.plan else [
+                {"tiempo_ms": g.tiempo_us / 1000, "promedios": g.promedios, "picos": len(g.pixeles_picos)}
+                for g in self.plan.grupos
+            ],
+            "config": {
+                "factor_tolerancia": self.config.factor_tolerancia,
+                "resolucion_esperada_nm": self.config.resolucion_esperada_nm,
+            },
+            "condiciones": self.condiciones,
+            "resultados": self.resultados,
+            "coeficientes_cambiados": self._coeficientes_cambiados(),
+        }
+
+    def espectro(self, tipo: str) -> dict | None:
+        return self.espectros.get(tipo)
+
+    def _coeficientes_cambiados(self):
+        """En la verificación: ¿el equipo tiene ya los coeficientes recomendados?"""
+        inicial = self.resultados.get(INICIAL)
+        if not inicial or not inicial["coeficientes_recomendados"] or not self.equipo:
+            return None
+        actuales = np.asarray(self.equipo.info.coeficientes[:4], float)
+        recomendados = np.asarray(inicial["coeficientes_recomendados"], float)
+        p = np.arange(self.equipo.info.n_pixeles)
+        diferencia = np.polynomial.polynomial.polyval(p, actuales) - np.polynomial.polynomial.polyval(p, recomendados)
+        return bool(np.abs(diferencia).max() < 0.01)
+
+    # -- acciones -------------------------------------------------------
+    def configurar(self, factor_tolerancia=None, resolucion_esperada_nm=None, condiciones=None):
+        with self._candado:
+            for clave, valor in (condiciones or {}).items():
+                if clave in ("fibra", "ranura"):
+                    self.condiciones[clave] = str(valor or "")[:80]
+                elif clave in ("horas_lampara", "temperatura_ambiente_c"):
+                    self.condiciones[clave] = None if valor in (None, "") else float(valor)
+            if factor_tolerancia is not None:
+                if not 0.05 <= float(factor_tolerancia) <= 5:
+                    raise ValueError("El factor de tolerancia debe estar entre 0,05 y 5")
+                self.config.factor_tolerancia = float(factor_tolerancia)
+            if resolucion_esperada_nm is not None:
+                valor = float(resolucion_esperada_nm)
+                self.config.resolucion_esperada_nm = valor if valor > 0 else None
+
+    def conectar(self, simulado: bool = False, numero_serie: str | None = None, **opciones_simulador):
+        with self._candado:
+            self._exigir_libre()
+            self._cerrar()
+            try:
+                if simulado:
+                    opciones = {"coef_equipo": (340.4, 0.36, -1.5e-5, -1.0e-9)}
+                    opciones.update(opciones_simulador)
+                    self.equipo = EquipoSimulado(**opciones)
+                else:
+                    self.equipo = EquipoOceanDirect(numero_serie)
+            except SinEquipo as e:
+                self.etapa, self.error, self.mensaje = SIN_EQUIPO, str(e), "No se pudo conectar el equipo."
+                return
+            self.simulado = simulado
+            self.error = None
+            self.etapa = LISTO_LAMPARA
+            self.mensaje = "Encienda la lámpara Hg-Ar, conecte la fibra y espere al menos 5 minutos a que se caliente y estabilice."
+
+    def liberar(self):
+        """Cierra el equipo para que otro programa pueda escribir los coeficientes."""
+        with self._candado:
+            self._exigir_libre()
+            if not self.equipo:
+                raise RuntimeError("No hay equipo conectado")
+            self._serie_liberada = self.equipo.info.numero_serie
+            if not self.simulado:
+                self.equipo.cerrar()
+            self.etapa = LIBERADO
+            self.mensaje = ("Equipo liberado. Ingrese los coeficientes recomendados con el programa de Ocean "
+                            "(por ejemplo OceanView), ciérrelo y pulse «Releer coeficientes».")
+
+    def releer_equipo(self):
+        """Reabre el equipo para leer los coeficientes nuevos (para la verificación)."""
+        if not self.equipo:
+            raise RuntimeError("No hay equipo conectado")
+        serie, simulado = self.equipo.info.numero_serie, self.simulado
+        if simulado:
+            # El simulador "recibe" los coeficientes recomendados como si el usuario los hubiera ingresado.
+            inicial = self.resultados.get(INICIAL)
+            reales = self.equipo.coef_reales
+            coef = inicial["coeficientes_recomendados"] if inicial and inicial["coeficientes_recomendados"] else None
+            with self._candado:
+                self._exigir_libre()
+                self.equipo = EquipoSimulado(coef_reales=reales, coef_equipo=coef or reales)
+        else:
+            if self.etapa != LIBERADO:
+                self.liberar()
+            self.etapa = SIN_EQUIPO
+            self.equipo = None
+            self.conectar(False, serie)
+        with self._candado:
+            self.resultados.pop(VERIFICACION, None)
+            self.espectros.pop(VERIFICACION, None)
+            if self.equipo:
+                self.tipo = VERIFICACION
+                self.etapa = LISTO_LAMPARA
+                self.plan = None
+                self.mensaje = "Coeficientes releídos. Encienda la lámpara y mida para verificar."
+
+    def nueva_verificacion(self):
+        """Vuelve a empezar desde la medición inicial con el mismo equipo."""
+        with self._candado:
+            self._exigir_libre()
+            self.tipo = INICIAL
+            self.resultados.clear()
+            self.espectros.clear()
+            self.plan = None
+            self.etapa = LISTO_LAMPARA if self.equipo else SIN_EQUIPO
+            self.mensaje = "Encienda la lámpara Hg-Ar, conecte la fibra y espere al menos 5 minutos a que se caliente y estabilice."
+
+    def medir_lampara(self, esperar: bool = False):
+        self._lanzar(LISTO_LAMPARA, self._tarea_lampara, "Midiendo la lámpara…", esperar)
+
+    def medir_oscuro(self, esperar: bool = False):
+        self._lanzar(LISTO_OSCURO, self._tarea_oscuro, "Midiendo el oscuro…", esperar)
+
+    # -- internos -------------------------------------------------------
+    def _exigir_libre(self):
+        if self.etapa == TRABAJANDO:
+            raise RuntimeError("Hay una medición en curso")
+
+    def _cerrar(self):
+        if self.equipo:
+            self.equipo.cerrar()
+        self.equipo = None
+        self.plan = None
+        self.etapa = SIN_EQUIPO
+
+    def _lanzar(self, etapa_requerida, tarea, mensaje, esperar):
+        with self._candado:
+            if self.etapa != etapa_requerida:
+                raise RuntimeError(f"No se puede hacer esto en la etapa '{self.etapa}'")
+            anterior = self.etapa
+            self.etapa, self.mensaje, self.error = TRABAJANDO, mensaje, None
+
+        def correr():
+            try:
+                tarea()
+            except (EspectroInvalido, RuntimeError, ValueError) as e:
+                self.etapa, self.error = anterior, str(e)
+                self.mensaje = "La medición falló."
+            except Exception as e:  # cualquier fallo del SDK no debe dejar la sesión colgada
+                traceback.print_exc()
+                self.etapa, self.error = anterior, f"Error inesperado: {e}"
+                self.mensaje = "La medición falló."
+
+        self._hilo = threading.Thread(target=correr, daemon=True)
+        self._hilo.start()
+        if esperar:
+            self._hilo.join()
+
+    def _tarea_lampara(self):
+        plan = planificar(self.equipo, self.config_medicion)
+        if not plan.grupos:
+            self.plan = None
+            self.resultados[self.tipo] = {
+                "veredicto": "no_concluyente", "lineas": [], "coeficientes_recomendados": None,
+                "coeficientes_actuales": [float(c) for c in self.equipo.info.coeficientes[:4]],
+                "hallazgos": [{"codigo": h.codigo, "gravedad": h.gravedad, "mensaje": h.mensaje} for h in plan.hallazgos],
+                "avisos": plan.avisos, "numero_serie": self.equipo.info.numero_serie,
+            }
+            self.etapa = LISTO_LAMPARA
+            self.mensaje = "No se pudo medir: revise los mensajes y repita."
+            return
+        medir_lampara(self.equipo, plan, self.config_medicion)
+        self.plan = plan
+        self.etapa = LISTO_OSCURO
+        self.mensaje = "Lámpara medida. Apague o tape la lámpara (sin desconectar la fibra) y mida el oscuro."
+
+    def _tarea_oscuro(self):
+        if self.simulado:
+            self.equipo.lampara_encendida = False
+        try:
+            medir_oscuro(self.equipo, self.plan)
+        finally:
+            if self.simulado:
+                self.equipo.lampara_encendida = True
+        medicion = combinar(self.equipo, self.plan, self.config_medicion)
+        resultado = analizar_medicion(medicion, self.config)
+        datos = resultado_a_dict(resultado)
+        datos["fecha"] = datetime.now().isoformat(timespec="seconds")
+        datos["grupos"] = medicion.espectro.metadatos["grupos"]
+        datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())
+        self.resultados[self.tipo] = datos
+        self.espectros[self.tipo] = self._espectro_para_grafico(medicion)
+        self.medicion = medicion
+        self.etapa = RESULTADO
+        self.mensaje = "Medición terminada."
+
+    def _espectro_para_grafico(self, medicion) -> dict:
+        """Espectro neto normalizado por grupo, reducido a ~800 puntos."""
+        lam = medicion.espectro.longitudes_onda
+        compuesto = np.zeros(len(lam))
+        for g in medicion.grupos:
+            neto = g.neto / max(g.tiempo_us, 1)
+            compuesto = np.maximum(compuesto, neto)
+        compuesto = compuesto / max(compuesto.max(), 1e-12)
+        paso = max(1, len(lam) // 800)
+        idx = np.arange(0, len(lam), paso)
+        # Conserva los máximos locales al reducir
+        y = np.array([compuesto[i: i + paso].max() for i in idx])
+        return {"lambda_nm": [round(float(v), 3) for v in lam[idx]], "intensidad": [round(float(v), 4) for v in y]}

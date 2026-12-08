@@ -1,0 +1,94 @@
+import json
+import threading
+import time
+import urllib.request
+
+import pytest
+
+from calcampo.sesion import Sesion
+from calcampo.web import ThreadingHTTPServer, crear_manejador
+
+
+@pytest.fixture
+def servidor():
+    sesion = Sesion()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), crear_manejador(sesion))
+    hilo = threading.Thread(target=srv.serve_forever, daemon=True)
+    hilo.start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", sesion
+    srv.shutdown()
+
+
+def llamar(base, ruta, datos=None):
+    req = urllib.request.Request(base + ruta, data=None if datos is None else json.dumps(datos).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read())
+
+
+def esperar(base, etapa_excluida="trabajando", limite=30):
+    fin = time.time() + limite
+    while time.time() < fin:
+        e = llamar(base, "/api/estado")
+        if e["etapa"] != etapa_excluida:
+            return e
+        time.sleep(0.05)
+    raise TimeoutError
+
+
+def test_pagina(servidor):
+    base, _ = servidor
+    with urllib.request.urlopen(base + "/") as r:
+        html = r.read().decode()
+    assert "Calcampo" in html and "/api/estado" in html
+
+
+def test_flujo_completo_con_verificacion(servidor):
+    base, _ = servidor
+    e = llamar(base, "/api/conectar", {"simulado": True})
+    assert e["etapa"] == "listo_lampara" and e["equipo"]["numero_serie"] == "SIM0001"
+
+    llamar(base, "/api/lampara", {})
+    e = esperar(base)
+    assert e["etapa"] == "listo_oscuro", e
+    llamar(base, "/api/oscuro", {})
+    e = esperar(base)
+    assert e["etapa"] == "resultado"
+    ini = e["resultados"]["inicial"]
+    assert ini["veredicto"] in ("calibrado", "fuera_de_tolerancia")
+    assert ini["coeficientes_recomendados"] and len(ini["lineas"]) > 10
+    esp = llamar(base, "/api/espectro/inicial")
+    assert len(esp["lambda_nm"]) == len(esp["intensidad"]) > 100
+
+    # El usuario ingresa los coeficientes y verifica
+    llamar(base, "/api/liberar", {})
+    e = llamar(base, "/api/releer", {})
+    assert e["tipo"] == "verificacion" and e["etapa"] == "listo_lampara"
+    assert e["coeficientes_cambiados"] is True
+    llamar(base, "/api/lampara", {})
+    esperar(base)
+    llamar(base, "/api/oscuro", {})
+    e = esperar(base)
+    ver = e["resultados"]["verificacion"]
+    assert ver["veredicto"] == "calibrado"
+    assert ver["rms_actual_nm"] < 0.02
+
+
+def test_configuracion_y_errores(servidor):
+    base, _ = servidor
+    llamar(base, "/api/conectar", {"simulado": True})
+    e = llamar(base, "/api/configurar", {"factor_tolerancia": 0.25, "resolucion_esperada_nm": 1.0})
+    assert e["config"] == {"factor_tolerancia": 0.25, "resolucion_esperada_nm": 1.0}
+    with pytest.raises(urllib.error.HTTPError) as err:
+        llamar(base, "/api/oscuro", {})  # todavía no se midió la lámpara
+    assert err.value.code == 409
+
+
+def test_sin_luz_se_informa(servidor):
+    base, sesion = servidor
+    sesion.conectar(simulado=True, intensidad_por_ms=0.0)
+    llamar(base, "/api/lampara", {})
+    e = esperar(base)
+    assert e["etapa"] == "listo_lampara"
+    codigos = {h["codigo"] for h in e["resultados"]["inicial"]["hallazgos"]}
+    assert "sin_luz" in codigos

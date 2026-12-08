@@ -65,6 +65,8 @@ class Resultado:
     veredicto: str  # "calibrado" / "fuera_de_tolerancia" / "no_concluyente"
     avisos: list[str] = field(default_factory=list)
     hallazgos: list = field(default_factory=list)  # diagnostico.Hallazgo
+    r2: float | None = None  # del ajuste λ_ref vs píxel con los coeficientes recomendados (criterio de Ocean)
+    error_estandar_nm: float | None = None  # del ajuste, con los grados de libertad
 
 
 def _dispersion_local(coeficientes, pixel):
@@ -146,7 +148,14 @@ def emparejar_iterativo(picos, coeficientes, lineas, radio_nm, resolucion_nm, n_
     3. Con los coeficientes corregidos se empareja de nuevo, con un radio
        estrecho, el resto de líneas. Se repite hasta que no cambie.
     """
-    pares = emparejar(picos, coeficientes, lineas, radio_nm, resolucion_nm, exigir_unico=True)
+    # Primero solo las líneas prominentes de Ocean (si hay suficientes en el
+    # rango); las vecinas no útiles se mantienen para detectar mezclas.
+    prioritarias = [l for l in lineas if l.prioritaria or not l.util]
+    pares = []
+    if sum(l.prioritaria for l in lineas) >= 3:
+        pares = emparejar(picos, coeficientes, prioritarias, radio_nm, resolucion_nm, exigir_unico=True)
+    if len(pares) < 2:
+        pares = emparejar(picos, coeficientes, lineas, radio_nm, resolucion_nm, exigir_unico=True)
     radio_fino = max(2 * resolucion_nm, 0.3)
     for _ in range(4):
         if not pares:
@@ -318,7 +327,20 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
     else:
         veredicto = "fuera_de_tolerancia"
 
+    r2 = error_estandar = None
+    usadas = [c for c in comparaciones if c.usada_en_ajuste and c.desviacion_nueva_nm is not None]
+    if coef_nuevos is not None and len(usadas) >= 2:
+        ref = np.array([c.referencia_nm for c in usadas])
+        res = np.array([c.desviacion_nueva_nm for c in usadas])
+        ss_tot = float(np.sum((ref - ref.mean()) ** 2))
+        r2 = 1 - float(np.sum(res**2)) / ss_tot if ss_tot > 0 else None
+        gl = len(usadas) - (orden + 1)
+        if gl > 0:
+            error_estandar = float(np.sqrt(np.sum(res**2) / gl))
+
     return Resultado(
+        r2=r2,
+        error_estandar_nm=error_estandar,
         numero_serie=espectro.numero_serie,
         coeficientes_actuales=coef,
         resolucion_medida_nm=resolucion_medida,

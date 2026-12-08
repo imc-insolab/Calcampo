@@ -32,6 +32,8 @@ def texto_resultado(r: Resultado) -> str:
         )
     lineas.append("")
     lineas.append(f"RMS actual: {_f(r.rms_actual_nm, '{:.4f}')} nm   RMS con coeficientes nuevos: {_f(r.rms_nuevo_nm, '{:.4f}')} nm")
+    if r.r2 is not None:
+        lineas.append(f"Ajuste: R² = {r.r2:.8f}   error estándar: {_f(r.error_estandar_nm, '{:.4f}')} nm")
     lineas.append("")
     lineas.append(VEREDICTOS[r.veredicto])
     lineas.append("")
@@ -47,4 +49,16 @@ def texto_resultado(r: Resultado) -> str:
     if r.avisos:
         lineas.append("")
         lineas.extend(f"Aviso: {a}" for a in r.avisos)
+    if r.veredicto == "fuera_de_tolerancia" and r.coeficientes_recomendados is not None:
+        lineas.append("")
+        lineas.append(PASOS_OCEANVIEW)
     return "\n".join(lineas)
+
+
+PASOS_OCEANVIEW = """Cómo grabar los coeficientes en el equipo con OceanView 2.x (guía MNL-1015 de Ocean):
+ 1. Anote o guarde los coeficientes actuales como respaldo.
+ 2. En la ventana del grupo de adquisición: Add/Remove Controls > marque Wavelength Coefficients.
+ 3. Contraseña de fábrica que publica Ocean: oceanfactory
+ 4. En Main Controls escriba Intercept, 1st, 2nd y 3rd Coefficient con todos sus decimales > Apply.
+ 5. Cierre OceanView, ábralo de nuevo y compruebe que cargó los coeficientes nuevos.
+Recalibre después de cambiar la ranura y, en equipos sin ranura, al cambiar o desatornillar la fibra."""

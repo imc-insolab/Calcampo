@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import median_filter
+from scipy.ndimage import percentile_filter, uniform_filter1d
 
 from .espectro import evaluar_polinomio
 from .lineas import LINEAS_HG_AR
@@ -38,9 +38,14 @@ class Hallazgo:
 
 
 def _componentes(y: np.ndarray, fwhm_pixeles: float = 3.0):
-    """Separa el espectro en fondo continuo (filtro de mediana ancho) y líneas."""
-    ventana = int(max(31, 10 * fwhm_pixeles)) | 1
-    continuo = median_filter(y, size=ventana, mode="nearest")
+    """Separa el espectro en fondo continuo y líneas.
+
+    El fondo es el percentil 20 en una ventana ancha (suavizado): las líneas,
+    aunque estén juntas, ocupan una fracción pequeña de cada ventana.
+    """
+    ventana = int(max(61, 20 * fwhm_pixeles)) | 1
+    continuo = percentile_filter(y, 20, size=ventana, mode="nearest")
+    continuo = uniform_filter1d(continuo, ventana // 2 | 1, mode="nearest")
     return continuo, y - continuo
 
 
@@ -191,6 +196,13 @@ def revisar_resultado(resultado) -> list[Hallazgo]:
             "pocas_lineas", ADVERTENCIA,
             f"Solo se pudieron usar {len(evaluadas)} líneas: la verificación es poco representativa.",
         ))
+    r2 = getattr(resultado, "r2", None)
+    if r2 is not None and len([c for c in resultado.comparaciones if c.usada_en_ajuste]) >= 4 and r2 < 0.9999:
+        hallazgos.append(Hallazgo(
+            "r2_bajo", ADVERTENCIA,
+            f"El ajuste tiene R² = {r2:.6f}, lejos de 1: probablemente una línea quedó mal asignada "
+            "(criterio de Ocean). Revise la tabla de desviaciones.",
+        ))
     if evaluadas:
         mediana = float(np.median([abs(c.desviacion_nm) for c in evaluadas]))
         if mediana > 3.0:
@@ -226,3 +238,29 @@ def analizar_archivo(espectro, config=None):
         hallazgos += revisar_fuente(resultado, picos, espectro.coeficientes, (float(lam.min()), float(lam.max())))
         hallazgos += revisar_resultado(resultado)
     return aplicar(resultado, hallazgos)
+
+
+def revisar_calentamiento(antes: np.ndarray, despues: np.ndarray, saturacion: float,
+                          umbral: float = 0.05) -> list[Hallazgo]:
+    """Compara dos lecturas iguales tomadas al inicio y al final de la exploración.
+
+    Ocean indica ~1 minuto de estabilización para una HG-1; si la intensidad
+    de los picos aún cambia, la lámpara se está calentando.
+    """
+    base_a, base_d = np.median(antes), np.median(despues)
+    picos = [p for p in detectar_picos(antes, saturacion, snr_minimo=50) if p.estado == NORMAL]
+    razones = []
+    for p in sorted(picos, key=lambda p: -p.snr)[:8]:
+        i = int(round(p.pixel))
+        if despues[i] < 0.98 * saturacion:
+            razones.append((despues[i] - base_d) / max(antes[i] - base_a, 1e-9))
+    if len(razones) < 2:
+        return []
+    cambio = float(np.median(razones)) - 1
+    if abs(cambio) > umbral:
+        return [Hallazgo(
+            "lampara_calentando", ADVERTENCIA,
+            f"La intensidad de la lámpara cambió un {cambio:+.0%} en pocos segundos: aún se está "
+            "calentando. Ocean recomienda esperar al menos 1 minuto; mejor 2 a 5.",
+        )]
+    return []

@@ -47,6 +47,10 @@ class Equipo:
     def cerrar(self) -> None:
         pass
 
+    def temperatura_c(self) -> float | None:
+        """Temperatura del equipo, si la informa."""
+        return None
+
     def __enter__(self):
         return self
 
@@ -152,6 +156,12 @@ class EquipoOceanDirect(Equipo):
         y = np.asarray(self._dispositivo.get_formatted_spectrum(), float)
         validar_crudo(y, self.info.saturacion)
         return y
+
+    def temperatura_c(self) -> float | None:
+        try:
+            return float(self._dispositivo.Advanced.get_tec_temperature_degrees_C())
+        except Exception:
+            return None
 
     def cerrar(self) -> None:
         try:

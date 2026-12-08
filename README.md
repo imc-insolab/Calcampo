@@ -5,11 +5,11 @@ Ocean Optics / Ocean Insight con una lámpara Hg-Ar.
 
 ## Estado
 
-Pasos 1 y 2 de 4: núcleo de cálculo y medición con el equipo conectado.
+Pasos 1 a 3 de 4: núcleo de cálculo, medición con el equipo conectado y app web.
 
 1. Núcleo de cálculo
-2. **Conexión al equipo con OceanDirect y medición automática por pico** ← este paso
-3. App web para usar desde el celular
+2. Conexión al equipo con OceanDirect y medición automática por pico
+3. **App web para usar desde el celular** ← este paso
 4. Informe PDF e historial por número de serie
 
 ## Qué hace el núcleo
@@ -81,3 +81,33 @@ El programa:
 Si un pico satura incluso con el tiempo mínimo, se pide atenuar la luz; el
 análisis lo estima desde sus flancos (con menos peso) o lo excluye si el
 ajuste no es fiable.
+
+## App web (paso 3)
+
+En el computador que tiene el espectrómetro (y OceanView cerrado):
+
+```
+python -m calcampo.web            # o --simulado para practicar sin equipo
+```
+
+Muestra la dirección para abrir desde el celular (`http://<ip>:8000`); el
+celular debe estar en la misma red Wi-Fi. La primera vez Windows puede
+preguntar si permite el acceso de red a Python: acepte para redes privadas.
+
+Flujo: conectar → medir lámpara → medir oscuro → resultado (desviación por
+línea, gráfico, R², coeficientes recomendados con botón Copiar y pasos para
+grabarlos en OceanView) → liberar equipo, grabar coeficientes, releer →
+medición de verificación. Se registran la fibra, la ranura, las horas de la
+lámpara y la temperatura.
+
+## Diagnóstico
+
+El programa avisa si no llega luz, si la fuente es continua o no es Hg-Ar,
+si faltan las líneas de Hg o de Ar, si hay luz ambiente, si el oscuro se tomó
+con la lámpara encendida, si la lámpara aún se calienta o cambió de
+intensidad, si hay píxeles calientes (los ignora), si el R² del ajuste se
+aleja de 1 (línea mal asignada) y si el equipo entrega datos fuera de rango.
+
+Basado en la guía de calibración de Ocean (MNL-1015): polinomio de orden 3,
+centro subpíxel, picos sin saturar y prioridad a las líneas prominentes de
+Hg-Ar que lista Ocean.

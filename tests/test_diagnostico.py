@@ -94,3 +94,16 @@ def test_pixeles_calientes_no_estorban_una_medicion_correcta():
     c, r = codigos(EquipoSimulado(pixeles_calientes=CALIENTES))
     assert c == set()
     assert r.veredicto == "calibrado"
+
+
+class Calentando(EquipoSimulado):
+    """La intensidad sube un 5 % en cada adquisición."""
+
+    def adquirir(self):
+        self.factor_intensidad *= 1.05
+        return super().adquirir()
+
+
+def test_lampara_calentando():
+    c, _ = codigos(Calentando())
+    assert "lampara_calentando" in c

@@ -26,9 +26,21 @@ ARCHIVO_NIST = Path(__file__).parent / "datos" / "lineas_nist_hg_ar.csv"
 LINEAS_CALIBRACION = {
     "Hg": (253.652, 296.728, 302.150, 334.148, 365.016, 404.657, 407.784, 435.834,
            546.075, 576.961, 579.067, 1013.975),
-    "Ar": (696.543, 706.722, 714.704, 727.294, 738.398, 750.387, 751.465, 763.511,
+    "Ar": (696.543, 706.722, 710.748, 714.704, 727.294, 738.398, 750.387, 751.465, 763.511,
            772.376, 794.818, 800.616, 801.479, 810.369, 811.531, 826.452, 840.821,
            842.465, 852.144, 866.794, 912.297, 922.450, 965.779, 978.450, 1047.005),
+}
+
+# Líneas "más prominentes" de una lámpara Hg-Ar según Ocean (guía MNL-1015 y
+# manual HG-1). El emparejamiento empieza por ellas; las demás de la lista
+# sirven de apoyo (por ejemplo en el NIR, donde Ocean casi no lista líneas).
+# 313,16 y 772,40 nm de la lista de Ocean son mezclas de dos líneas y 365,01 nm
+# es un triplete: se usan solo si la resolución las separa.
+PRIORITARIAS_OCEAN = {
+    "Hg": (253.652, 296.728, 302.150, 334.148, 365.016, 404.657, 407.784, 435.834,
+           546.075, 576.961, 579.067),
+    "Ar": (696.543, 706.722, 710.748, 727.294, 738.398, 750.387, 763.511, 794.818,
+           800.616, 811.531, 826.452, 842.465, 852.144, 866.794, 912.297, 922.450),
 }
 
 # Una línea vecina cuenta como posible mezcla si está a menos de esta
@@ -42,6 +54,7 @@ class LineaReferencia:
     longitud_onda: float  # nm, en aire
     elemento: str  # "Hg" o "Ar"
     util: bool = True  # False: solo sirve para detectar mezclas
+    prioritaria: bool = False  # en la lista de líneas prominentes de Ocean
     incertidumbre_nm: float | None = None
     intensidad_nist: float | None = None
 
@@ -78,8 +91,9 @@ def cargar_lineas_hg_ar() -> tuple[LineaReferencia, ...]:
             fila = min(propias, key=lambda f: abs(f.longitud_onda - aprox))
             if abs(fila.longitud_onda - aprox) > 0.01:
                 raise ValueError(f"{elemento} {aprox} nm no está en la tabla de NIST")
+            prioritaria = any(abs(fila.longitud_onda - o) < 0.01 for o in PRIORITARIAS_OCEAN[elemento])
             lineas[fila.longitud_onda] = LineaReferencia(
-                fila.longitud_onda, elemento, True, fila.incertidumbre, fila.intensidad
+                fila.longitud_onda, elemento, True, prioritaria, fila.incertidumbre, fila.intensidad
             )
             for vecina in propias:
                 if (
@@ -89,7 +103,7 @@ def cargar_lineas_hg_ar() -> tuple[LineaReferencia, ...]:
                     and vecina.longitud_onda not in lineas
                 ):
                     lineas[vecina.longitud_onda] = LineaReferencia(
-                        vecina.longitud_onda, elemento, False, vecina.incertidumbre, vecina.intensidad
+                        vecina.longitud_onda, elemento, False, False, vecina.incertidumbre, vecina.intensidad
                     )
 
     # Una vecina que resultó ser también línea de calibración queda como útil.
