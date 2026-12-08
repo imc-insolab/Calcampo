@@ -4,6 +4,11 @@ Uso:
     python -m calcampo.medir                 # primer equipo USB que encuentre
     python -m calcampo.medir --serie ST01234 # un equipo concreto
     python -m calcampo.medir --simulado      # sin hardware
+    python -m calcampo.medir --info          # solo muestra los datos del equipo
+
+En dos fases, cuando quien opera no está frente a la consola:
+    python -m calcampo.medir --fase lampara              # lámpara encendida
+    python -m calcampo.medir --fase oscuro --carpeta X   # lámpara apagada o tapada
 
 Guarda los espectros (exploración, lámpara y oscuro de cada grupo) en una
 carpeta con fecha, para poder revisarlos o repetir el análisis.
@@ -13,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pickle
 from datetime import datetime
 from pathlib import Path
 
@@ -51,7 +57,12 @@ def main(argv=None):
     ap.add_argument("--factor", type=float, default=0.5, help="Tolerancia = factor × resolución")
     ap.add_argument("--resolucion-esperada", type=float, help="Resolución esperada del equipo, en nm")
     ap.add_argument("--salida", default="mediciones", help="Carpeta donde guardar las mediciones")
+    ap.add_argument("--info", action="store_true", help="Solo mostrar los datos del equipo")
+    ap.add_argument("--fase", choices=["todo", "lampara", "oscuro"], default="todo")
+    ap.add_argument("--carpeta", help="Con --fase oscuro: carpeta que dejó la fase lampara")
     args = ap.parse_args(argv)
+    if args.fase == "oscuro" and not args.carpeta:
+        ap.error("--fase oscuro necesita --carpeta")
 
     try:
         if args.simulado:
@@ -65,23 +76,49 @@ def main(argv=None):
         info = equipo.info
         print(f"Equipo {info.numero_serie} ({info.modelo}), {info.n_pixeles} píxeles, "
               f"{info.longitudes_onda.min():.1f}–{info.longitudes_onda.max():.1f} nm, saturación {info.saturacion:g}")
-        input("Encienda la lámpara Hg-Ar, conecte la fibra, espere a que se estabilice y pulse Enter...")
+        if args.info:
+            print(f"Coeficientes: {list(map(float, info.coeficientes))}")
+            print(f"Integración: {info.tiempo_min_us}–{info.tiempo_max_us} µs (incremento {info.tiempo_incremento_us})")
+            for a in info.avisos:
+                print(f"Aviso: {a}")
+            return
         cfg = ConfigMedicion()
-        plan = planificar(equipo, cfg)
-        if not plan.grupos:
-            raise SystemExit("\n".join(plan.avisos))
-        for i, g in enumerate(plan.grupos, 1):
-            print(f"  Grupo {i}: {g.tiempo_us / 1000:g} ms × {g.promedios} promedios, {len(g.pixeles_picos)} picos")
-        medir_lampara(equipo, plan, cfg)
+
+        if args.fase == "oscuro":
+            carpeta = Path(args.carpeta)
+            plan = pickle.loads((carpeta / "plan.pkl").read_bytes())
+            if (carpeta / "serie.txt").read_text().strip() != info.numero_serie:
+                raise SystemExit("El equipo conectado no es el de la fase lampara.")
+        else:
+            if args.fase == "todo":
+                input("Encienda la lámpara Hg-Ar, conecte la fibra, espere a que se estabilice y pulse Enter...")
+            plan = planificar(equipo, cfg)
+            if not plan.grupos:
+                raise SystemExit("\n".join(plan.avisos))
+            for i, g in enumerate(plan.grupos, 1):
+                print(f"  Grupo {i}: {g.tiempo_us / 1000:g} ms × {g.promedios} promedios, {len(g.pixeles_picos)} picos")
+            for a in plan.avisos:
+                print(f"  Aviso: {a}")
+            medir_lampara(equipo, plan, cfg)
+            carpeta = Path(args.salida) / f"{info.numero_serie}_{datetime.now():%Y%m%d_%H%M%S}"
+
+            if args.fase == "lampara":
+                carpeta.mkdir(parents=True, exist_ok=True)
+                (carpeta / "plan.pkl").write_bytes(pickle.dumps(plan))
+                (carpeta / "serie.txt").write_text(info.numero_serie)
+                print(f"\nLámpara medida. Apague o tape la lámpara y ejecute:\n"
+                      f"  python -m calcampo.medir --fase oscuro --carpeta \"{carpeta}\"")
+                return
+            if args.simulado:
+                equipo.lampara_encendida = False
+            else:
+                input("Apague o tape la lámpara (sin desconectar la fibra) y pulse Enter...")
 
         if args.simulado:
             equipo.lampara_encendida = False
-        else:
-            input("Apague o tape la lámpara (sin desconectar la fibra) y pulse Enter...")
         medir_oscuro(equipo, plan)
 
         medicion = combinar(equipo, plan, cfg)
-        carpeta = Path(args.salida) / f"{info.numero_serie}_{datetime.now():%Y%m%d_%H%M%S}"
         guardar(carpeta, equipo, plan, medicion)
 
         resultado = analizar(
