@@ -2,7 +2,7 @@ import numpy as np
 
 from calcampo.calibracion import analizar
 from calcampo.equipo import EquipoSimulado
-from calcampo.medicion import ConfigMedicion, combinar, medir_lampara, medir_oscuro, planificar
+from calcampo.medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
 from calcampo.picos import SATURADO_DESCARTADO, SATURADO_ESTIMADO
 
 COEF_REALES = (340.0, 0.36, -1.5e-5, -1.0e-9)
@@ -63,7 +63,9 @@ def test_oscuro_con_lampara_encendida_se_detecta():
     medir_lampara(eq, plan, cfg)
     medir_oscuro(eq, plan)  # el usuario no apagó la lámpara
     med = combinar(eq, plan, cfg)
-    assert any("no estaba apagada" in a for a in med.avisos)
+    assert "oscuro_con_lampara" in {h.codigo for h in med.hallazgos}
+    r = analizar_medicion(med)
+    assert r.veredicto == "no_concluyente"
 
 
 def test_lineas_debiles_usan_tiempos_mas_largos():

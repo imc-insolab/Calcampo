@@ -181,7 +181,14 @@ class EquipoSimulado(Equipo):
         tiempo_max_us: int = 10_000_000,
         intensidad_por_ms: float = 400.0,
         semilla: int = 0,
+        lineas=None,
+        continuo_por_ms: float = 0.0,
+        pixeles_calientes: dict | None = None,
     ):
+        """`lineas`: lista de (λ nm, intensidad relativa) para simular otra
+        lámpara; por defecto las de Hg-Ar. `continuo_por_ms`: amplitud de un
+        fondo continuo (halógena, luz ambiente). `factor_intensidad` se puede
+        cambiar en cualquier momento para simular una lámpara inestable."""
         self.coef_reales = np.asarray(coef_reales, float)
         coef_equipo = self.coef_reales if coef_equipo is None else np.asarray(coef_equipo, float)
         p = np.arange(n_pixeles, dtype=float)
@@ -193,18 +200,29 @@ class EquipoSimulado(Equipo):
         self._tiempo_us = 100_000
         self._promedios = 1
         self.lampara_encendida = True
+        self.factor_intensidad = 1.0
         self.adquisiciones = 0
 
         # Perfil de la lámpara en cuentas por ms: intensidad relativa de NIST
         # comprimida (raíz) para tener un rango dinámico realista.
         sigma = fwhm_pixeles / 2.3548
         perfil = np.zeros(n_pixeles)
-        for linea in LINEAS_HG_AR:
-            if lam_real.min() < linea.longitud_onda < lam_real.max():
-                c = np.interp(linea.longitud_onda, lam_real, p)
-                rel = np.sqrt((linea.intensidad_nist or 100.0) / 1000.0)
+        if lineas is None:
+            lineas = [(l.longitud_onda, l.intensidad_nist or 100.0) for l in LINEAS_HG_AR]
+        for lam, intensidad in lineas:
+            if lam_real.min() < lam < lam_real.max():
+                c = np.interp(lam, lam_real, p)
+                rel = np.sqrt(intensidad / 1000.0)
                 perfil += intensidad_por_ms * rel * np.exp(-0.5 * ((p - c) / sigma) ** 2)
+        if continuo_por_ms:
+            centro = (lam_real.min() + lam_real.max()) / 2
+            ancho = (lam_real.max() - lam_real.min()) / 3
+            perfil += continuo_por_ms * np.exp(-0.5 * ((lam_real - centro) / ancho) ** 2)
         self._perfil = perfil
+        # {píxel: cuentas por ms} que se suman aunque la lámpara esté apagada
+        self._calientes = np.zeros(n_pixeles)
+        for i, tasa in (pixeles_calientes or {}).items():
+            self._calientes[i] = tasa
 
         self.info = InfoEquipo(
             numero_serie="SIM0001",
@@ -225,10 +243,10 @@ class EquipoSimulado(Equipo):
 
     def adquirir(self) -> np.ndarray:
         self.adquisiciones += 1
-        senal = self._perfil * (self._tiempo_us / 1000.0) if self.lampara_encendida else 0.0
+        senal = self._perfil * self.factor_intensidad * (self._tiempo_us / 1000.0) if self.lampara_encendida else 0.0
         suma = np.zeros(len(self._perfil))
         for _ in range(self._promedios):
-            lectura = self._oscuro + senal
+            lectura = self._oscuro + senal + self._calientes * (self._tiempo_us / 1000.0)
             ruido = np.sqrt(self._ruido**2 + np.maximum(senal, 0) * 0.5)  # lectura + disparo
             lectura = lectura + self._rng.normal(0, 1, len(suma)) * ruido
             suma += np.clip(lectura, 0, self._saturacion)

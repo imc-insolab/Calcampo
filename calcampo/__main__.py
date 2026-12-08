@@ -2,7 +2,8 @@
 
 import argparse
 
-from .calibracion import Configuracion, analizar
+from .calibracion import Configuracion
+from .diagnostico import analizar_archivo
 from .espectro import leer_oceanview
 from .informe import texto_resultado
 
@@ -17,7 +18,7 @@ def main(argv=None):
 
     espectro = leer_oceanview(args.archivo)
     espectro.saturacion = args.saturacion
-    resultado = analizar(espectro, Configuracion(
+    resultado = analizar_archivo(espectro, Configuracion(
         factor_tolerancia=args.factor, resolucion_esperada_nm=args.resolucion_esperada
     ))
     print(texto_resultado(resultado))

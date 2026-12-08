@@ -40,11 +40,32 @@ def estimar_ruido(intensidades: np.ndarray) -> float:
     """Ruido (1 sigma) robusto a partir de la diferencia entre píxeles vecinos."""
     d = np.diff(intensidades)
     mad = np.median(np.abs(d - np.median(d)))
-    return max(1.4826 * mad / np.sqrt(2), 1e-9)
+    return max(1.4826 * mad / np.sqrt(2), 0.5)  # ningún detector tiene menos de ~0,5 cuentas de ruido
 
 
 def estimar_base(intensidades: np.ndarray) -> float:
     return float(np.median(intensidades))
+
+
+def quitar_pixeles_calientes(y: np.ndarray, ruido: float | None = None) -> np.ndarray:
+    """Reemplaza los picos de un solo píxel (píxeles calientes, rayos cósmicos).
+
+    Una línea real ocupa varios píxeles; un píxel cuyo exceso sobre el fondo
+    es más de 4 veces el de sus dos vecinos no es una línea.
+    """
+    y = np.asarray(y, float).copy()
+    if len(y) < 5:
+        return y
+    ruido = ruido or estimar_ruido(y)
+    fondo = np.convolve(np.pad(y, 2, mode="edge"), np.ones(5) / 5, mode="valid")
+    fondo = np.minimum(fondo, np.median(np.lib.stride_tricks.sliding_window_view(np.pad(y, 2, mode="edge"), 5), axis=1))
+    exceso = y - fondo
+    vecinos = np.maximum(np.roll(exceso, 1), np.roll(exceso, -1))
+    calientes = (exceso > 10 * ruido) & (vecinos < 0.25 * exceso)
+    calientes[[0, -1]] = False
+    for i in np.flatnonzero(calientes):
+        y[i] = 0.5 * (y[i - 1] + y[i + 1])
+    return y
 
 
 def _gauss(x, a, x0, sigma, c):
@@ -88,7 +109,7 @@ def detectar_picos(
     - mascara_saturacion: alternativa a `saturacion` cuando el espectro ya
       tiene restado el oscuro: True en los píxeles que saturaron en crudo.
     """
-    y = np.asarray(intensidades, float)
+    y = quitar_pixeles_calientes(np.asarray(intensidades, float))
     x = np.arange(len(y), dtype=float)
     if mascara_saturacion is not None:
         mascara = np.asarray(mascara_saturacion, bool)

@@ -24,10 +24,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .calibracion import Configuracion, analizar
+from .calibracion import Configuracion
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from .informe import texto_resultado
-from .medicion import ConfigMedicion, combinar, medir_lampara, medir_oscuro, planificar
+from .medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
 
 
 def guardar(carpeta: Path, equipo, plan, medicion) -> None:
@@ -121,12 +121,10 @@ def main(argv=None):
         medicion = combinar(equipo, plan, cfg)
         guardar(carpeta, equipo, plan, medicion)
 
-        resultado = analizar(
-            medicion.espectro,
+        resultado = analizar_medicion(
+            medicion,
             Configuracion(factor_tolerancia=args.factor, resolucion_esperada_nm=args.resolucion_esperada),
-            picos=medicion.picos,
         )
-        resultado.avisos[:0] = medicion.avisos
         print()
         print(texto_resultado(resultado))
         print(f"\nMediciones guardadas en {carpeta}")

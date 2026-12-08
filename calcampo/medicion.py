@@ -27,6 +27,7 @@ import numpy as np
 
 from .equipo import Equipo
 from .espectro import Espectro
+from . import diagnostico
 from .picos import NORMAL, Pico, detectar_picos, estimar_base, estimar_ruido
 
 
@@ -65,6 +66,7 @@ class PlanMedicion:
     exploracion: np.ndarray
     grupos: list[Grupo]
     avisos: list[str] = field(default_factory=list)
+    hallazgos: list = field(default_factory=list)
 
 
 @dataclass
@@ -73,6 +75,7 @@ class Medicion:
     picos: list[Pico]
     grupos: list[Grupo]
     avisos: list[str]
+    hallazgos: list = field(default_factory=list)
 
 
 def _redondear_tiempo(t_us: float, equipo: Equipo, tope_us: int) -> int:
@@ -92,10 +95,12 @@ def explorar(equipo: Equipo, cfg: ConfigMedicion) -> tuple[int, np.ndarray]:
     sat = equipo.info.saturacion
     tope = min(cfg.tiempo_max_us, equipo.info.tiempo_max_us)
     t = _redondear_tiempo(cfg.tiempo_exploracion_us, equipo, tope)
+    t_saturado = None  # menor tiempo conocido que satura
     for _ in range(30):
         y = _medir(equipo, t)
         maximo = y.max()
         if maximo >= 0.98 * sat:
+            t_saturado = t if t_saturado is None else min(t_saturado, t)
             if t <= equipo.info.tiempo_min_us:
                 return t, y  # satura incluso al mínimo: se sigue y se avisará por pico
             t = _redondear_tiempo(t / 10, equipo, tope)
@@ -103,8 +108,11 @@ def explorar(equipo: Equipo, cfg: ConfigMedicion) -> tuple[int, np.ndarray]:
         base = estimar_base(y)
         fraccion = (maximo - base) / (sat - base)
         if fraccion < 0.2 and t < tope:
-            nuevo = _redondear_tiempo(t * min(cfg.nivel_objetivo / max(fraccion, 1e-3), 10), equipo, tope)
-            if nuevo == t:
+            propuesto = t * min(cfg.nivel_objetivo / max(fraccion, 1e-3), 10)
+            if t_saturado is not None:
+                propuesto = min(propuesto, (t + t_saturado) / 2)
+            nuevo = _redondear_tiempo(propuesto, equipo, tope)
+            if nuevo <= t:
                 return t, y
             t = nuevo
             continue
@@ -120,23 +128,30 @@ def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicio
     avisos: list[str] = []
     t0, y0 = explorar(equipo, cfg)
     base = estimar_base(y0)
-    util = info.saturacion - base
+    util = max(info.saturacion - base, 1.0)
 
     ruido = estimar_ruido(y0)
+    # ¿Llega luz, y es de líneas? Se mira la exploración más larga posible.
+    t_max_luz = _redondear_tiempo(max(t0 * cfg.factor_exploracion_larga, t0), equipo, tope)
+    y_luz = y0 if t_max_luz == t0 else _medir(equipo, t_max_luz)
+    hallazgos = diagnostico.revisar_luz(y0, info.saturacion, restado_oscuro=False)
+    if any(h.codigo == "sin_luz" for h in hallazgos) and t_max_luz > t0:
+        hallazgos = diagnostico.revisar_luz(y_luz, info.saturacion, restado_oscuro=False)
+    if any(h.gravedad == diagnostico.ERROR for h in hallazgos):
+        return PlanMedicion(t0, y0, [], avisos + [h.mensaje for h in hallazgos], hallazgos)
     picos = [(p, t0) for p in detectar_picos(y0, info.saturacion, cfg.snr_minimo)]
 
     # Segunda exploración, más larga, para encontrar picos débiles que no se
     # ven en la primera. Los fuertes saturarán ahí, pero ya están en la lista.
-    t_larga = _redondear_tiempo(t0 * cfg.factor_exploracion_larga, equipo, tope)
-    if t_larga > t0:
-        y_larga = _medir(equipo, t_larga)
+    if t_max_luz > t0:
+        y_larga = y_luz
         for p in detectar_picos(y_larga, info.saturacion, cfg.snr_minimo):
             if p.estado == NORMAL and all(abs(p.pixel - q.pixel) > 3 for q, _ in picos):
-                picos.append((p, t_larga))
+                picos.append((p, t_max_luz))
 
     if not picos:
         avisos.append("No se detectaron picos: revise que la lámpara esté encendida y la fibra conectada.")
-        return PlanMedicion(t0, y0, [], avisos)
+        return PlanMedicion(t0, y0, [], avisos, hallazgos)
 
     necesidades = []  # (pixel, tiempo_us, promedios)
     for p, t in picos:
@@ -187,7 +202,7 @@ def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicio
             grupos.append(Grupo(t, n, [pixel]))
     for g in grupos:
         g.promedios = int(min(g.promedios, max(int(cfg.tiempo_max_grupo_s * 1e6 / g.tiempo_us), 1)))
-    return PlanMedicion(t0, y0, grupos, avisos)
+    return PlanMedicion(t0, y0, grupos, avisos, hallazgos)
 
 
 def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> None:
@@ -214,23 +229,12 @@ def medir_oscuro(equipo: Equipo, plan: PlanMedicion) -> None:
         g.oscuro = _medir(equipo, g.tiempo_us, g.promedios)
 
 
-def comprobar_oscuro(plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> list[str]:
-    """Avisa si el 'oscuro' tiene picos (la lámpara seguía encendida)."""
-    cfg = cfg or ConfigMedicion()
-    avisos = []
-    for g in plan.grupos:
-        if g.oscuro is not None and detectar_picos(g.oscuro, snr_minimo=max(cfg.snr_minimo, 20)):
-            avisos.append(
-                f"El oscuro de {g.tiempo_us / 1000:g} ms tiene picos: la lámpara no estaba apagada o tapada."
-            )
-    return avisos
-
-
 def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> Medicion:
     """Toma cada pico del espectro neto de su grupo."""
     cfg = cfg or ConfigMedicion()
     info = equipo.info
-    avisos = list(plan.avisos) + list(info.avisos) + comprobar_oscuro(plan, cfg)
+    avisos = list(plan.avisos) + list(info.avisos)
+    hallazgos = list(plan.hallazgos)
     picos: list[Pico] = []
     for g in plan.grupos:
         if g.lampara is None or g.oscuro is None:
@@ -244,6 +248,15 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
     picos.sort(key=lambda p: p.pixel)
 
     referencia = min(plan.grupos, key=lambda g: g.tiempo_us)
+    for g in plan.grupos:
+        hallazgos += diagnostico.revisar_oscuro(g.lampara, g.oscuro, g.tiempo_us)
+    hallazgos += diagnostico.revisar_estabilidad(
+        plan.exploracion, plan.exploracion_tiempo_us, referencia.lampara, referencia.oscuro,
+        referencia.tiempo_us, info.saturacion,
+    )
+    mas_largo = max(plan.grupos, key=lambda g: g.tiempo_us)
+    hallazgos += [h for h in diagnostico.revisar_luz(mas_largo.neto, info.saturacion, restado_oscuro=True)
+                  if h.codigo != "sin_luz"]
     espectro = Espectro(
         intensidades=referencia.neto,
         coeficientes=np.asarray(info.coeficientes, float),
@@ -258,4 +271,18 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
             ],
         },
     )
-    return Medicion(espectro, picos, plan.grupos, avisos)
+    return Medicion(espectro, picos, plan.grupos, avisos, hallazgos)
+
+
+def analizar_medicion(medicion: Medicion, config=None):
+    """Análisis de la calibración más el diagnóstico de inconsistencias."""
+    from .calibracion import analizar
+
+    resultado = analizar(medicion.espectro, config, picos=medicion.picos)
+    resultado.avisos[:0] = medicion.avisos
+    lam = medicion.espectro.longitudes_onda
+    hallazgos = list(medicion.hallazgos)
+    hallazgos += diagnostico.revisar_fuente(resultado, medicion.picos, medicion.espectro.coeficientes,
+                                            (float(lam.min()), float(lam.max())))
+    hallazgos += diagnostico.revisar_resultado(resultado)
+    return diagnostico.aplicar(resultado, hallazgos)

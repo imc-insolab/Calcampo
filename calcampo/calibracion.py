@@ -64,6 +64,7 @@ class Resultado:
     cobertura: float  # fracción del detector entre la primera y la última línea usada
     veredicto: str  # "calibrado" / "fuera_de_tolerancia" / "no_concluyente"
     avisos: list[str] = field(default_factory=list)
+    hallazgos: list = field(default_factory=list)  # diagnostico.Hallazgo
 
 
 def _dispersion_local(coeficientes, pixel):

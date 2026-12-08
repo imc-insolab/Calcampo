@@ -41,6 +41,9 @@ def texto_resultado(r: Resultado) -> str:
         actual = r.coeficientes_actuales[i] if i < len(r.coeficientes_actuales) else 0.0
         nuevo = r.coeficientes_recomendados[i] if r.coeficientes_recomendados is not None else None
         lineas.append(f"{nombre:<22}{actual:>18.10e}{_f(nuevo, '{:.10e}'):>18}")
+    for h in getattr(r, "hallazgos", []):
+        lineas.append("")
+        lineas.append(f"{'ERROR' if h.gravedad == 'error' else 'Advertencia'}: {h.mensaje}")
     if r.avisos:
         lineas.append("")
         lineas.extend(f"Aviso: {a}" for a in r.avisos)
