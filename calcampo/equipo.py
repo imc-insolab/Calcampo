@@ -1,0 +1,216 @@
+"""Acceso al espectrómetro.
+
+`Equipo` es la interfaz que usa el resto del programa. Hay dos
+implementaciones:
+
+- `EquipoOceanDirect`: un equipo real por USB con el SDK OceanDirect
+  (paquete de Python `oceandirect`, que se instala con el SDK de Ocean).
+- `EquipoSimulado`: una lámpara Hg-Ar simulada, para probar sin hardware.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .espectro import coeficientes_desde_eje, evaluar_polinomio
+from .lineas import LINEAS_HG_AR
+
+
+@dataclass
+class InfoEquipo:
+    numero_serie: str
+    modelo: str
+    n_pixeles: int
+    longitudes_onda: np.ndarray  # eje que da el equipo con sus coeficientes vigentes
+    coeficientes: np.ndarray  # (c0, c1, c2, c3) vigentes
+    saturacion: float  # cuentas máximas del detector
+    tiempo_min_us: int
+    tiempo_max_us: int
+    tiempo_incremento_us: int = 1
+    avisos: tuple[str, ...] = ()
+
+
+class Equipo:
+    """Interfaz mínima de un espectrómetro."""
+
+    info: InfoEquipo
+
+    def configurar(self, tiempo_us: int, promedios: int) -> None:
+        raise NotImplementedError
+
+    def adquirir(self) -> np.ndarray:
+        """Un espectro crudo (cuentas, promediado según `configurar`)."""
+        raise NotImplementedError
+
+    def cerrar(self) -> None:
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.cerrar()
+
+
+class SinEquipo(RuntimeError):
+    pass
+
+
+class EquipoOceanDirect(Equipo):
+    """Espectrómetro Ocean conectado por USB, mediante OceanDirect."""
+
+    def __init__(self, numero_serie: str | None = None):
+        try:
+            from oceandirect.OceanDirectAPI import OceanDirectAPI, OceanDirectError
+        except ImportError as e:
+            raise SinEquipo(
+                "No está instalado el paquete 'oceandirect'. Instale el SDK OceanDirect de Ocean "
+                "y su paquete de Python (ver README)."
+            ) from e
+        self._error = OceanDirectError
+        self._api = OceanDirectAPI()
+        if self._api.find_usb_devices() == 0:
+            raise SinEquipo("No se encontró ningún espectrómetro conectado por USB.")
+        self._dispositivo = None
+        for id_ in self._api.get_device_ids():
+            d = self._api.open_device(id_)
+            if numero_serie is None or d.get_serial_number() == numero_serie:
+                self._dispositivo = d
+                break
+            self._api.close_device(id_)
+        if self._dispositivo is None:
+            raise SinEquipo(f"No se encontró el equipo {numero_serie}.")
+        self.info = self._leer_info()
+
+    def _leer_info(self) -> InfoEquipo:
+        d = self._dispositivo
+        avisos = []
+        lambdas = np.asarray(d.get_wavelengths(), float)
+        n = len(lambdas)
+
+        # Coeficientes vigentes: se leen del equipo y se comprueba que
+        # reproducen su eje de λ; si no se pueden leer, se deducen del eje.
+        coef_eje = coeficientes_desde_eje(lambdas)
+        coef = coef_eje
+        try:
+            leidos = np.asarray(d.Advanced.get_wavelength_coeffs(), float)
+            if len(leidos) and np.abs(evaluar_polinomio(leidos, np.arange(n)) - lambdas).max() < 1e-3:
+                coef = leidos
+            else:
+                avisos.append("Los coeficientes leídos no reproducen el eje de λ del equipo; se usan los deducidos del eje.")
+        except (self._error, AttributeError):
+            avisos.append("El equipo no permite leer los coeficientes; se deducen de su eje de λ.")
+
+        def opcional(funcion, defecto):
+            try:
+                return funcion()
+            except (self._error, AttributeError):
+                return defecto
+
+        # El programa hace su propia resta de oscuro; la corrección de no
+        # linealidad no mueve los centros de los picos, pero se activa si existe.
+        opcional(lambda: d.set_nonlinearity_correction_usage(True), None)
+        opcional(lambda: d.set_boxcar_width(0), None)
+
+        return InfoEquipo(
+            numero_serie=d.get_serial_number(),
+            modelo=opcional(d.get_model, ""),
+            n_pixeles=n,
+            longitudes_onda=lambdas,
+            coeficientes=coef,
+            saturacion=float(d.get_max_intensity()),
+            tiempo_min_us=int(d.get_minimum_integration_time()),
+            tiempo_max_us=int(d.get_maximum_integration_time()),
+            tiempo_incremento_us=int(opcional(d.get_integration_time_increment, 1) or 1),
+            avisos=tuple(avisos),
+        )
+
+    def configurar(self, tiempo_us: int, promedios: int) -> None:
+        self._dispositivo.set_integration_time(int(tiempo_us))
+        self._dispositivo.set_scans_to_average(int(promedios))
+
+    def adquirir(self) -> np.ndarray:
+        return np.asarray(self._dispositivo.get_formatted_spectrum(), float)
+
+    def cerrar(self) -> None:
+        try:
+            self._dispositivo.close_device()
+        except Exception:
+            pass
+
+
+class EquipoSimulado(Equipo):
+    """Lámpara Hg-Ar simulada con respuesta lineal en el tiempo y saturación.
+
+    - coef_reales: relación píxel → λ verdadera (la que la calibración debe hallar).
+    - coef_equipo: la que tiene grabada el equipo (posiblemente desajustada).
+    - lampara_encendida: se puede apagar para medir el oscuro.
+    """
+
+    def __init__(
+        self,
+        coef_reales=(340.0, 0.36, -1.5e-5, -1.0e-9),
+        coef_equipo=None,
+        n_pixeles: int = 2048,
+        fwhm_pixeles: float = 3.0,
+        saturacion: float = 65535.0,
+        oscuro: float = 1500.0,
+        ruido_lectura: float = 8.0,
+        tiempo_min_us: int = 10,
+        tiempo_max_us: int = 10_000_000,
+        intensidad_por_ms: float = 400.0,
+        semilla: int = 0,
+    ):
+        self.coef_reales = np.asarray(coef_reales, float)
+        coef_equipo = self.coef_reales if coef_equipo is None else np.asarray(coef_equipo, float)
+        p = np.arange(n_pixeles, dtype=float)
+        lam_real = evaluar_polinomio(self.coef_reales, p)
+        self._rng = np.random.default_rng(semilla)
+        self._saturacion = saturacion
+        self._oscuro = oscuro
+        self._ruido = ruido_lectura
+        self._tiempo_us = 100_000
+        self._promedios = 1
+        self.lampara_encendida = True
+        self.adquisiciones = 0
+
+        # Perfil de la lámpara en cuentas por ms: intensidad relativa de NIST
+        # comprimida (raíz) para tener un rango dinámico realista.
+        sigma = fwhm_pixeles / 2.3548
+        perfil = np.zeros(n_pixeles)
+        for linea in LINEAS_HG_AR:
+            if lam_real.min() < linea.longitud_onda < lam_real.max():
+                c = np.interp(linea.longitud_onda, lam_real, p)
+                rel = np.sqrt((linea.intensidad_nist or 100.0) / 1000.0)
+                perfil += intensidad_por_ms * rel * np.exp(-0.5 * ((p - c) / sigma) ** 2)
+        self._perfil = perfil
+
+        self.info = InfoEquipo(
+            numero_serie="SIM0001",
+            modelo="Simulado",
+            n_pixeles=n_pixeles,
+            longitudes_onda=evaluar_polinomio(coef_equipo, p),
+            coeficientes=coef_equipo,
+            saturacion=saturacion,
+            tiempo_min_us=tiempo_min_us,
+            tiempo_max_us=tiempo_max_us,
+        )
+
+    def configurar(self, tiempo_us: int, promedios: int) -> None:
+        if not self.info.tiempo_min_us <= tiempo_us <= self.info.tiempo_max_us:
+            raise ValueError(f"Tiempo de integración fuera de rango: {tiempo_us} µs")
+        self._tiempo_us = int(tiempo_us)
+        self._promedios = max(int(promedios), 1)
+
+    def adquirir(self) -> np.ndarray:
+        self.adquisiciones += 1
+        senal = self._perfil * (self._tiempo_us / 1000.0) if self.lampara_encendida else 0.0
+        suma = np.zeros(len(self._perfil))
+        for _ in range(self._promedios):
+            lectura = self._oscuro + senal
+            ruido = np.sqrt(self._ruido**2 + np.maximum(senal, 0) * 0.5)  # lectura + disparo
+            lectura = lectura + self._rng.normal(0, 1, len(suma)) * ruido
+            suma += np.clip(lectura, 0, self._saturacion)
+        return suma / self._promedios

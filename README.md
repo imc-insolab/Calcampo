@@ -5,10 +5,10 @@ Ocean Optics / Ocean Insight con una lámpara Hg-Ar.
 
 ## Estado
 
-Paso 1 de 4: núcleo de cálculo (sin hardware).
+Pasos 1 y 2 de 4: núcleo de cálculo y medición con el equipo conectado.
 
-1. **Núcleo de cálculo** ← este paso
-2. Conexión al equipo con OceanDirect y medición automática por pico
+1. Núcleo de cálculo
+2. **Conexión al equipo con OceanDirect y medición automática por pico** ← este paso
 3. App web para usar desde el celular
 4. Informe PDF e historial por número de serie
 
@@ -44,3 +44,40 @@ Opciones: `--factor` (tolerancia como fracción de la resolución),
 
 `herramientas/generar_lineas_nist.py` regenera el CSV a partir de una consulta
 de NIST ASD (Hg;Ar, 200–1100 nm, aire, formato tab-delimited).
+
+## Medición con el equipo conectado (paso 2)
+
+Requisitos en el computador que tiene el espectrómetro por USB:
+
+1. Instalar el SDK **OceanDirect** de Ocean Insight y su paquete de Python
+   (`oceandirect`), según el manual MNL-1025. Comprobar con
+   `python -c "from oceandirect.OceanDirectAPI import OceanDirectAPI"`.
+2. `pip install -r requirements.txt`
+3. Cerrar OceanView (no puede usar el equipo al mismo tiempo).
+
+```
+python -m calcampo.medir                    # primer equipo USB
+python -m calcampo.medir --serie ST01234    # un equipo concreto
+python -m calcampo.medir --simulado         # sin hardware, para probar
+```
+
+El programa:
+
+1. Lee del equipo el número de serie, el modelo, el eje de λ, los
+   coeficientes vigentes, la saturación y los límites de integración.
+2. Con la lámpara encendida explora el espectro (un tiempo corto y otro
+   largo para encontrar también las líneas débiles).
+3. Calcula para cada pico el tiempo de integración que lo deja cerca del
+   70 % de la escala sin saturar, y los promedios para una SNR de ~300
+   (con tope de 10 s por grupo). Los picos con tiempos parecidos se miden
+   juntos.
+4. Mide cada grupo; si un pico satura (la lámpara aún se calienta), acorta
+   el tiempo y repite.
+5. Pide apagar o tapar la lámpara y mide el oscuro con los mismos
+   parámetros de cada grupo. Avisa si el "oscuro" tiene picos.
+6. Mide cada pico en el espectro neto de su grupo, analiza y muestra el
+   resultado. Guarda los espectros en `mediciones/<serie>_<fecha>/`.
+
+Si un pico satura incluso con el tiempo mínimo, se pide atenuar la luz; el
+análisis lo estima desde sus flancos (con menos peso) o lo excluye si el
+ajuste no es fiable.

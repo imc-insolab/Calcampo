@@ -18,7 +18,7 @@ import numpy as np
 
 from .espectro import Espectro, evaluar_polinomio
 from .lineas import LINEAS_HG_AR, LineaReferencia, lineas_en_rango
-from .picos import NORMAL, SATURADO_DESCARTADO, Pico, detectar_picos
+from .picos import NORMAL, SATURADO_DESCARTADO, SATURADO_ESTIMADO, Pico, detectar_picos
 
 ORDEN_MAXIMO = 3  # los equipos Ocean usan un polinomio de orden 3
 
@@ -179,7 +179,12 @@ def _sumar(coeficientes, correccion):
     return coef
 
 
-def analizar(espectro: Espectro, config: Configuracion | None = None) -> Resultado:
+def analizar(espectro: Espectro, config: Configuracion | None = None, picos: list[Pico] | None = None) -> Resultado:
+    """Verifica la calibración de `espectro`.
+
+    `picos` permite pasar picos ya medidos (por ejemplo, cada uno con su
+    propio tiempo de integración); si no se dan, se detectan en el espectro.
+    """
     config = config or Configuracion()
     avisos: list[str] = []
     coef = np.asarray(espectro.coeficientes, float)
@@ -187,7 +192,8 @@ def analizar(espectro: Espectro, config: Configuracion | None = None) -> Resulta
     lambdas = espectro.longitudes_onda
     rango = (float(lambdas.min()), float(lambdas.max()))
 
-    picos = detectar_picos(espectro.intensidades, espectro.saturacion, config.snr_minimo)
+    if picos is None:
+        picos = detectar_picos(espectro.intensidades, espectro.saturacion, config.snr_minimo)
 
     # Resolución medida: mediana del FWHM (en nm) de los picos no saturados más intensos.
     normales = sorted((p for p in picos if p.estado == NORMAL), key=lambda p: -p.snr)[:10]
@@ -196,7 +202,17 @@ def analizar(espectro: Espectro, config: Configuracion | None = None) -> Resulta
             [p.fwhm_pixeles * _dispersion_local(coef, p.pixel) for p in normales]
         ))
     else:
-        resolucion_medida = None
+        estimados = [p for p in picos if p.estado == SATURADO_ESTIMADO]
+        if estimados:
+            resolucion_medida = float(np.median(
+                [p.fwhm_pixeles * _dispersion_local(coef, p.pixel) for p in estimados]
+            ))
+            avisos.append(
+                "Todos los picos están saturados: la resolución se estimó desde sus flancos. "
+                "Atenúe la luz y repita la medición."
+            )
+        else:
+            resolucion_medida = None
 
     resolucion = resolucion_medida or config.resolucion_esperada_nm
     if resolucion_medida and config.resolucion_esperada_nm:
@@ -210,7 +226,7 @@ def analizar(espectro: Espectro, config: Configuracion | None = None) -> Resulta
         return Resultado(
             espectro.numero_serie, coef, None, config.resolucion_esperada_nm, None, [], None, None,
             None, None, 0.0, "no_concluyente",
-            ["No se encontraron picos utilizables y no se indicó la resolución esperada."],
+            avisos + ["No se encontraron picos utilizables y no se indicó la resolución esperada."],
         )
 
     tolerancia = config.factor_tolerancia * resolucion

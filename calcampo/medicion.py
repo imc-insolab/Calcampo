@@ -1,0 +1,261 @@
+"""Medición automática de la lámpara con parámetros adecuados para cada pico.
+
+Pasos (los que necesitan al usuario están marcados):
+
+1. Exploración, lámpara encendida: se busca un tiempo de integración en el
+   que el espectro no sature y se localizan los picos.
+2. Plan: para cada pico se calcula el tiempo que lo deja cerca del
+   `nivel_objetivo` de la escala, sin saturar, y los promedios necesarios
+   para la relación señal/ruido pedida. Los picos con tiempos parecidos se
+   agrupan para no medir de más.
+3. Lámpara: se mide cada grupo y se comprueba que ningún pico de su grupo
+   saturó; si saturó, se reduce el tiempo y se repite.
+4. [Usuario apaga o tapa la lámpara] Oscuro: se mide con los mismos tiempos
+   y promedios de cada grupo.
+5. Se combinan: cada pico se mide en el espectro (lámpara − oscuro) de su grupo.
+
+Si un pico satura incluso con el tiempo mínimo, se informa para que el
+usuario atenúe la luz; el análisis lo estimará desde sus flancos o lo excluirá.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .equipo import Equipo
+from .espectro import Espectro
+from .picos import NORMAL, Pico, detectar_picos, estimar_base, estimar_ruido
+
+
+@dataclass
+class ConfigMedicion:
+    nivel_objetivo: float = 0.70  # fracción de la escala útil para la cima del pico
+    nivel_maximo: float = 0.90  # por encima de esto se considera riesgo de saturar
+    nivel_minimo: float = 0.30  # por debajo, el pico se considera débil
+    snr_objetivo: float = 300.0  # SNR que se busca con los promedios
+    promedios_max: int = 100
+    tiempo_max_grupo_s: float = 10.0  # tiempo total de adquisición por grupo
+    tiempo_max_us: int = 10_000_000  # tope propio, además del del equipo
+    tiempo_exploracion_us: int = 100_000
+    factor_agrupacion: float = 1.5  # picos con tiempos dentro de este factor se miden juntos
+    factor_exploracion_larga: float = 30.0  # segunda exploración, más larga, para hallar picos débiles
+    snr_minimo: float = 10.0
+
+
+@dataclass
+class Grupo:
+    tiempo_us: int
+    promedios: int
+    pixeles_picos: list[float]  # picos que se miden en este grupo (posición aproximada)
+    lampara: np.ndarray | None = None
+    oscuro: np.ndarray | None = None
+    reintentos: int = 0
+
+    @property
+    def neto(self) -> np.ndarray:
+        return self.lampara - self.oscuro
+
+
+@dataclass
+class PlanMedicion:
+    exploracion_tiempo_us: int
+    exploracion: np.ndarray
+    grupos: list[Grupo]
+    avisos: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Medicion:
+    espectro: Espectro  # espectro de referencia (grupo más corto) con los coeficientes del equipo
+    picos: list[Pico]
+    grupos: list[Grupo]
+    avisos: list[str]
+
+
+def _redondear_tiempo(t_us: float, equipo: Equipo, tope_us: int) -> int:
+    info = equipo.info
+    inc = max(info.tiempo_incremento_us, 1)
+    t = int(round(t_us / inc) * inc)
+    return int(min(max(t, info.tiempo_min_us), info.tiempo_max_us, tope_us))
+
+
+def _medir(equipo: Equipo, tiempo_us: int, promedios: int = 1) -> np.ndarray:
+    equipo.configurar(tiempo_us, promedios)
+    return equipo.adquirir()
+
+
+def explorar(equipo: Equipo, cfg: ConfigMedicion) -> tuple[int, np.ndarray]:
+    """Busca un tiempo en que el espectro no sature y tenga señal."""
+    sat = equipo.info.saturacion
+    tope = min(cfg.tiempo_max_us, equipo.info.tiempo_max_us)
+    t = _redondear_tiempo(cfg.tiempo_exploracion_us, equipo, tope)
+    for _ in range(30):
+        y = _medir(equipo, t)
+        maximo = y.max()
+        if maximo >= 0.98 * sat:
+            if t <= equipo.info.tiempo_min_us:
+                return t, y  # satura incluso al mínimo: se sigue y se avisará por pico
+            t = _redondear_tiempo(t / 10, equipo, tope)
+            continue
+        base = estimar_base(y)
+        fraccion = (maximo - base) / (sat - base)
+        if fraccion < 0.2 and t < tope:
+            nuevo = _redondear_tiempo(t * min(cfg.nivel_objetivo / max(fraccion, 1e-3), 10), equipo, tope)
+            if nuevo == t:
+                return t, y
+            t = nuevo
+            continue
+        return t, y
+    return t, y
+
+
+def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicion:
+    """Exploración y cálculo de tiempo y promedios por pico (lámpara encendida)."""
+    cfg = cfg or ConfigMedicion()
+    info = equipo.info
+    tope = min(cfg.tiempo_max_us, info.tiempo_max_us)
+    avisos: list[str] = []
+    t0, y0 = explorar(equipo, cfg)
+    base = estimar_base(y0)
+    util = info.saturacion - base
+
+    ruido = estimar_ruido(y0)
+    picos = [(p, t0) for p in detectar_picos(y0, info.saturacion, cfg.snr_minimo)]
+
+    # Segunda exploración, más larga, para encontrar picos débiles que no se
+    # ven en la primera. Los fuertes saturarán ahí, pero ya están en la lista.
+    t_larga = _redondear_tiempo(t0 * cfg.factor_exploracion_larga, equipo, tope)
+    if t_larga > t0:
+        y_larga = _medir(equipo, t_larga)
+        for p in detectar_picos(y_larga, info.saturacion, cfg.snr_minimo):
+            if p.estado == NORMAL and all(abs(p.pixel - q.pixel) > 3 for q, _ in picos):
+                picos.append((p, t_larga))
+
+    if not picos:
+        avisos.append("No se detectaron picos: revise que la lámpara esté encendida y la fibra conectada.")
+        return PlanMedicion(t0, y0, [], avisos)
+
+    necesidades = []  # (pixel, tiempo_us, promedios)
+    for p, t in picos:
+        altura = p.altura
+        if p.estado != NORMAL:
+            # Saturado en la exploración: se reduce el tiempo hasta que deje de saturar.
+            while t > info.tiempo_min_us:
+                t = _redondear_tiempo(t / 4, equipo, tope)
+                y = _medir(equipo, t)
+                i = int(round(p.pixel))
+                cima = y[max(i - 3, 0): i + 4].max()
+                if cima < 0.98 * info.saturacion:
+                    altura = cima - estimar_base(y)
+                    break
+            else:
+                avisos.append(
+                    f"El pico en el píxel {p.pixel:.0f} satura incluso con el tiempo mínimo "
+                    f"({info.tiempo_min_us} µs): atenúe la luz (aleje la fibra, use una fibra "
+                    "más delgada o un filtro de densidad neutra) y repita."
+                )
+                necesidades.append((p.pixel, info.tiempo_min_us, 1))
+                continue
+        tasa = max(altura, 1e-9) / t  # cuentas por µs
+        t_ideal = cfg.nivel_objetivo * util / tasa
+        t_pico = _redondear_tiempo(t_ideal, equipo, tope)
+        nivel = tasa * t_pico / util
+        if nivel < cfg.nivel_minimo:
+            avisos.append(
+                f"El pico en el píxel {p.pixel:.0f} es débil: llega solo al {nivel:.0%} de la escala "
+                "con el tiempo máximo; se compensa con promedios."
+            )
+        # Promedios para alcanzar el SNR objetivo (el ruido se toma de la exploración).
+        snr_uno = tasa * t_pico / ruido
+        promedios = math.ceil((cfg.snr_objetivo / max(snr_uno, 1e-9)) ** 2)
+        limite_tiempo = max(int(cfg.tiempo_max_grupo_s * 1e6 / t_pico), 1)
+        promedios = int(min(max(promedios, 1), cfg.promedios_max, limite_tiempo))
+        necesidades.append((p.pixel, t_pico, promedios))
+
+    # Agrupación: se ordena por tiempo y se juntan los que caben en el factor;
+    # el grupo usa el tiempo más corto (ninguno satura) y los promedios mayores.
+    grupos: list[Grupo] = []
+    for pixel, t, n in sorted(necesidades, key=lambda x: x[1]):
+        if grupos and t <= grupos[-1].tiempo_us * cfg.factor_agrupacion:
+            g = grupos[-1]
+            g.pixeles_picos.append(pixel)
+            g.promedios = max(g.promedios, n)
+        else:
+            grupos.append(Grupo(t, n, [pixel]))
+    for g in grupos:
+        g.promedios = int(min(g.promedios, max(int(cfg.tiempo_max_grupo_s * 1e6 / g.tiempo_us), 1)))
+    return PlanMedicion(t0, y0, grupos, avisos)
+
+
+def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> None:
+    """Mide cada grupo con la lámpara encendida; si un pico satura, acorta el tiempo."""
+    cfg = cfg or ConfigMedicion()
+    sat = equipo.info.saturacion
+    tope = min(cfg.tiempo_max_us, equipo.info.tiempo_max_us)
+    for g in plan.grupos:
+        for _ in range(4):
+            y = _medir(equipo, g.tiempo_us, g.promedios)
+            cimas = [y[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos]
+            if max(cimas) < 0.98 * sat or g.tiempo_us <= equipo.info.tiempo_min_us:
+                break
+            # La lámpara puede haber subido (calentamiento): se acorta y se repite.
+            g.tiempo_us = _redondear_tiempo(g.tiempo_us * 0.6, equipo, tope)
+            g.reintentos += 1
+        g.lampara = y
+        g.oscuro = None  # cualquier oscuro anterior ya no corresponde
+
+
+def medir_oscuro(equipo: Equipo, plan: PlanMedicion) -> None:
+    """Mide el oscuro de cada grupo (lámpara apagada o tapada)."""
+    for g in plan.grupos:
+        g.oscuro = _medir(equipo, g.tiempo_us, g.promedios)
+
+
+def comprobar_oscuro(plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> list[str]:
+    """Avisa si el 'oscuro' tiene picos (la lámpara seguía encendida)."""
+    cfg = cfg or ConfigMedicion()
+    avisos = []
+    for g in plan.grupos:
+        if g.oscuro is not None and detectar_picos(g.oscuro, snr_minimo=max(cfg.snr_minimo, 20)):
+            avisos.append(
+                f"El oscuro de {g.tiempo_us / 1000:g} ms tiene picos: la lámpara no estaba apagada o tapada."
+            )
+    return avisos
+
+
+def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> Medicion:
+    """Toma cada pico del espectro neto de su grupo."""
+    cfg = cfg or ConfigMedicion()
+    info = equipo.info
+    avisos = list(plan.avisos) + list(info.avisos) + comprobar_oscuro(plan, cfg)
+    picos: list[Pico] = []
+    for g in plan.grupos:
+        if g.lampara is None or g.oscuro is None:
+            raise RuntimeError("Faltan la medición de la lámpara o del oscuro")
+        mascara = g.lampara >= 0.98 * info.saturacion
+        encontrados = detectar_picos(g.neto, snr_minimo=cfg.snr_minimo, mascara_saturacion=mascara)
+        for objetivo in g.pixeles_picos:
+            cercanos = [p for p in encontrados if abs(p.pixel - objetivo) <= 3]
+            if cercanos:
+                picos.append(min(cercanos, key=lambda p: abs(p.pixel - objetivo)))
+    picos.sort(key=lambda p: p.pixel)
+
+    referencia = min(plan.grupos, key=lambda g: g.tiempo_us)
+    espectro = Espectro(
+        intensidades=referencia.neto,
+        coeficientes=np.asarray(info.coeficientes, float),
+        numero_serie=info.numero_serie,
+        tiempo_integracion_s=referencia.tiempo_us / 1e6,
+        promedios=referencia.promedios,
+        metadatos={
+            "modelo": info.modelo,
+            "grupos": [
+                {"tiempo_us": g.tiempo_us, "promedios": g.promedios, "picos": len(g.pixeles_picos)}
+                for g in plan.grupos
+            ],
+        },
+    )
+    return Medicion(espectro, picos, plan.grupos, avisos)
