@@ -71,3 +71,14 @@ def test_lineas_debiles_usan_tiempos_mas_largos():
     plan, _ = medir_todo(eq)
     tiempos = [g.tiempo_us for g in plan.grupos]
     assert max(tiempos) > 3 * min(tiempos)
+
+
+def test_espectro_crudo_fuera_de_rango_se_rechaza():
+    import pytest
+    from calcampo.equipo import EspectroInvalido, validar_crudo
+
+    validar_crudo(np.array([0.0, 1000.0, 65535.0]), 65535)
+    with pytest.raises(EspectroInvalido):
+        validar_crudo(np.array([-5000.0, 1000.0]), 65535)
+    with pytest.raises(EspectroInvalido):
+        validar_crudo(np.array([0.0, 9.7e6]), 65535)

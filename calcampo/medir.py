@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from .calibracion import Configuracion, analizar
-from .equipo import EquipoOceanDirect, EquipoSimulado, SinEquipo
+from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from .informe import texto_resultado
 from .medicion import ConfigMedicion, combinar, medir_lampara, medir_oscuro, planificar
 
@@ -133,4 +133,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except EspectroInvalido as e:
+        raise SystemExit(f"Error: {e}")

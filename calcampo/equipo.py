@@ -58,6 +58,20 @@ class SinEquipo(RuntimeError):
     pass
 
 
+class EspectroInvalido(RuntimeError):
+    pass
+
+
+def validar_crudo(y: np.ndarray, saturacion: float) -> None:
+    """Un espectro crudo debe estar entre 0 y la saturación del detector."""
+    margen = 0.01 * saturacion
+    if y.min() < -margen or y.max() > saturacion + margen:
+        raise EspectroInvalido(
+            f"El equipo entregó valores fuera de rango ({y.min():.0f} a {y.max():.0f}; se esperaba "
+            f"0 a {saturacion:.0f}). Revise que no haya correcciones activas en el equipo."
+        )
+
+
 class EquipoOceanDirect(Equipo):
     """Espectrómetro Ocean conectado por USB, mediante OceanDirect."""
 
@@ -109,9 +123,12 @@ class EquipoOceanDirect(Equipo):
             except (self._error, AttributeError):
                 return defecto
 
-        # El programa hace su propia resta de oscuro; la corrección de no
-        # linealidad no mueve los centros de los picos, pero se activa si existe.
-        opcional(lambda: d.set_nonlinearity_correction_usage(True), None)
+        # Se trabaja con cuentas crudas: el programa hace su propia resta de
+        # oscuro, y la corrección de no linealidad no mejora los centros de los
+        # picos y, si los coeficientes guardados en el equipo están mal,
+        # deforma el espectro (valores negativos o que divergen).
+        opcional(lambda: d.set_nonlinearity_correction_usage(False), None)
+        opcional(lambda: d.set_electric_dark_correction_usage(False), None)
         opcional(lambda: d.set_boxcar_width(0), None)
 
         return InfoEquipo(
@@ -132,7 +149,9 @@ class EquipoOceanDirect(Equipo):
         self._dispositivo.set_scans_to_average(int(promedios))
 
     def adquirir(self) -> np.ndarray:
-        return np.asarray(self._dispositivo.get_formatted_spectrum(), float)
+        y = np.asarray(self._dispositivo.get_formatted_spectrum(), float)
+        validar_crudo(y, self.info.saturacion)
+        return y
 
     def cerrar(self) -> None:
         try:
