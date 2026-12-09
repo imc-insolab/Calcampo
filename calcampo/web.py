@@ -112,6 +112,8 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                 if ruta == "/api/conectar":
                     sesion.conectar(bool(datos.get("simulado", simulado_por_defecto)), datos.get("numero_serie") or None)
                 elif ruta == "/api/configurar":
+                    if datos.get("carpeta_reportes") is not None:
+                        sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])
                     sesion.configurar(datos.get("factor_tolerancia"), datos.get("resolucion_esperada_nm"),
                                       datos.get("condiciones"))
                 elif ruta == "/api/lampara":
@@ -139,16 +141,17 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="calcampo.web", description="App web de Calcampo")
     ap.add_argument("--puerto", type=int, default=8000)
     ap.add_argument("--simulado", action="store_true", help="Usar un equipo simulado por defecto")
-    ap.add_argument("--reportes", default="reportes", help="Carpeta donde se guardan los reportes")
+    ap.add_argument("--reportes", default=None,
+                    help="Carpeta donde se guardan los reportes (por defecto, la última elegida en la app, o ./reportes)")
     args = ap.parse_args(argv)
 
-    sesion = Sesion(args.reportes)
+    sesion = Sesion(args.reportes, archivo_ajustes=Path("calcampo_ajustes.json"))
     servidor = ThreadingHTTPServer(("0.0.0.0", args.puerto), crear_manejador(sesion, args.simulado))
     print("Calcampo está funcionando. Abra en el navegador:")
     print(f"  En este computador:  http://localhost:{args.puerto}")
     for ip in direcciones_locales():
         print(f"  Desde el celular:    http://{ip}:{args.puerto}")
-    print(f"Los reportes se guardan en {Path(args.reportes).resolve()}")
+    print(f"Los reportes se guardan en {sesion.carpeta_reportes} (se puede cambiar desde la app)")
     print("El celular debe estar en la misma red Wi-Fi. Ctrl+C para detener.")
     try:
         servidor.serve_forever()

@@ -12,6 +12,8 @@ Las mediciones tardan, así que corren en un hilo; la interfaz consulta
 
 from __future__ import annotations
 
+import json
+import os
 import threading
 import traceback
 from datetime import datetime
@@ -78,8 +80,14 @@ def resultado_a_dict(r: Resultado) -> dict:
 
 
 class Sesion:
-    def __init__(self, carpeta_reportes: str | Path = "reportes"):
-        self.carpeta_reportes = Path(carpeta_reportes)
+    def __init__(self, carpeta_reportes: str | Path | None = "reportes", archivo_ajustes: str | Path | None = None):
+        # La carpeta elegida por el usuario se recuerda entre sesiones en archivo_ajustes.
+        self.archivo_ajustes = None if archivo_ajustes is None else Path(archivo_ajustes)
+        ajustes = self._leer_ajustes()
+        self.carpetas_recientes: list[str] = ajustes.get("carpetas_recientes", [])
+        guardada = ajustes.get("carpeta_reportes")
+        self.carpeta_reportes = Path(carpeta_reportes or guardada or "reportes").resolve()
+        self.ultimo_reporte: Path | None = None
         self.numero_reporte: str | None = None
         self._candado = threading.Lock()
         self.equipo = None
@@ -170,6 +178,9 @@ class Sesion:
             "resultados": self.resultados,
             "coeficientes_cambiados": self._coeficientes_cambiados(),
             "numero_reporte": self.numero_reporte,
+            "carpeta_reportes": str(self.carpeta_reportes),
+            "carpetas_recientes": self.carpetas_recientes,
+            "ultimo_reporte": None if self.ultimo_reporte is None else str(self.ultimo_reporte),
             "historial": [] if info is None else reporte.historial(self.carpeta_reportes, info.numero_serie)[:5],
         }
 
@@ -199,10 +210,60 @@ class Sesion:
         if datos is None:
             return None
         try:
-            return reporte.guardar(datos, self.carpeta_reportes)
+            self.ultimo_reporte = reporte.guardar(datos, self.carpeta_reportes)
+            return self.ultimo_reporte
         except OSError as e:
             self.error = f"No se pudo guardar el reporte: {e}"
             return None
+
+    # -- carpeta de reportes ----------------------------------------------
+    def _leer_ajustes(self) -> dict:
+        if self.archivo_ajustes is None or not self.archivo_ajustes.is_file():
+            return {}
+        try:
+            return json.loads(self.archivo_ajustes.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def cambiar_carpeta_reportes(self, ruta: str) -> Path:
+        """Fija la carpeta (en el computador que corre la app) donde se guardan los reportes.
+
+        La crea si no existe, comprueba que se pueda escribir, la recuerda para la próxima vez
+        y, si ya hay un resultado, guarda allí el reporte actual."""
+        texto = str(ruta or "").strip().strip('"')
+        if not texto:
+            raise ValueError("Escriba la carpeta donde guardar el reporte")
+        carpeta = Path(os.path.expandvars(os.path.expanduser(texto)))
+        if not carpeta.is_absolute():
+            carpeta = self.carpeta_reportes.parent / carpeta
+        carpeta = carpeta.resolve()
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+            prueba = carpeta / ".calcampo_prueba"
+            prueba.write_text("ok", encoding="utf-8")
+            prueba.unlink()
+        except OSError as e:
+            raise ValueError(f"No se puede guardar en {carpeta}: {e.strerror or e}") from None
+        self.carpeta_reportes = carpeta
+        self.carpetas_recientes = ([str(carpeta)] + [c for c in self.carpetas_recientes if c != str(carpeta)])[:6]
+        if self.archivo_ajustes is not None:
+            try:
+                self.archivo_ajustes.write_text(json.dumps(
+                    {"carpeta_reportes": str(carpeta), "carpetas_recientes": self.carpetas_recientes},
+                    ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass  # no impide guardar el reporte; solo no se recordará
+        anterior = self.ultimo_reporte
+        if self.resultados and self.etapa != TRABAJANDO:
+            nuevo = self.guardar_reporte()
+            # el reporte de esta sesión se mueve: no queda una copia en la carpeta anterior
+            if nuevo is not None and anterior is not None and anterior.resolve() != nuevo.resolve():
+                for viejo in (anterior, anterior.with_suffix(".json")):
+                    try:
+                        viejo.unlink()
+                    except OSError:
+                        pass
+        return carpeta
 
     def _resolucion(self, info) -> dict:
         """Resolución del equipo: la medida con la lámpara y, mientras tanto, el límite por píxeles."""

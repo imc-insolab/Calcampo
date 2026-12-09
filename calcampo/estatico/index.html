@@ -178,6 +178,10 @@
     <h3 id="dlg-titulo">Reporte de calibración</h3>
     <div id="dlg-veredicto"></div>
     <p class="nota" id="dlg-texto"></p>
+    <label>Carpeta donde guardar el reporte (en el computador de la app)
+      <input type="text" id="dlg-carpeta" list="dlg-recientes" autocomplete="off" spellcheck="false"></label>
+    <datalist id="dlg-recientes"></datalist>
+    <p class="nota" style="margin:-4px 0 8px">Se crea si no existe. Dentro se guarda una subcarpeta por número de serie.</p>
     <label>Responsable<input type="text" id="dlg-resp" maxlength="80"></label>
     <label>Observaciones<textarea id="dlg-obs" rows="3" maxlength="1000"></textarea></label>
     <p class="error oculto" id="dlg-error"></p>
@@ -338,7 +342,7 @@ function pintar(e) {
   if (ver) pintarResultado("res-verif", ver, "verificacion", e.coeficientes_cambiados);
   $("sec-reiniciar").classList.toggle("oculto", !ini);
   pedirReporte(e, ini, ver);
-  if (ini) $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${ver ? "incluye la medición inicial y la de verificación" : "incluye la medición inicial; se completa al hacer la verificación"}. Se guarda automáticamente en el computador.`;
+  if (ini) $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${ver ? "incluye la medición inicial y la de verificación" : "incluye la medición inicial; se completa al hacer la verificación"}. Guardado en ${e.ultimo_reporte || e.carpeta_reportes}.`;
 }
 
 function pintarResultado(id, r, tipo, coefCambiados) {
@@ -446,6 +450,8 @@ function pedirReporte(e, ini, ver) {
   $("dlg-texto").textContent = ver
     ? `Terminó la medición de verificación. El reporte ${e.numero_reporte || ""} incluye la medición inicial y la de verificación.`
     : `Terminó la medición inicial. El reporte ${e.numero_reporte || ""} se completa con la verificación después de cambiar los coeficientes.`;
+  $("dlg-carpeta").value = e.carpeta_reportes || "";
+  $("dlg-recientes").innerHTML = (e.carpetas_recientes || []).map(c => `<option value="${esc(c)}">`).join("");
   $("dlg-resp").value = e.condiciones.responsable || "";
   $("dlg-obs").value = e.condiciones.observaciones || "";
   $("dlg-error").classList.add("oculto");
@@ -455,7 +461,8 @@ $("dlg-cerrar").onclick = () => $("dlg-reporte").classList.add("oculto");
 $("dlg-ver").onclick = async () => {
   const ventana = window.open("about:blank", "_blank");  // abrir ya, para que el navegador no la bloquee
   try {
-    pintar(await api("/api/configurar", { condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } }));
+    pintar(await api("/api/configurar", { carpeta_reportes: $("dlg-carpeta").value,
+      condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } }));
     $("c-resp").value = $("dlg-resp").value; $("c-obs").value = $("dlg-obs").value;
     if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
     $("dlg-reporte").classList.add("oculto");

@@ -2,6 +2,7 @@ import json
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -155,3 +156,27 @@ def test_reporte(servidor, tmp_path):
     assert urllib.request.urlopen(f"{base}/reportes/SIM0001/{numero}.html").status == 200
     with pytest.raises(urllib.error.HTTPError):
         urllib.request.urlopen(f"{base}/reportes/..%2F..%2Fetc/passwd.html")
+
+
+def test_carpeta_del_reporte(servidor, tmp_path):
+    base, sesion = servidor
+    sesion.archivo_ajustes = tmp_path / "ajustes.json"
+    llamar(base, "/api/conectar", {"simulado": True})
+    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/oscuro", {}); e = esperar(base)
+    viejo = Path(e["ultimo_reporte"])
+    assert viejo.is_file()
+    nueva = tmp_path / "Clientes" / "Planta 1"
+    e = llamar(base, "/api/configurar", {"carpeta_reportes": str(nueva), "condiciones": {"responsable": "Ana"}})
+    assert e["carpeta_reportes"] == str(nueva.resolve()) and nueva.is_dir()
+    archivo = nueva / "SIM0001" / f"{e['numero_reporte']}.html"
+    assert Path(e["ultimo_reporte"]) == archivo.resolve() and "Ana" in archivo.read_text(encoding="utf-8")
+    assert not viejo.exists()  # se movió, no se duplicó
+    assert e["historial"] and e["historial"][0]["numero_reporte"] == e["numero_reporte"]
+    # Se recuerda para la próxima vez que se abra la app
+    assert Sesion(None, archivo_ajustes=tmp_path / "ajustes.json").carpeta_reportes == nueva.resolve()
+    # Una carpeta inválida se rechaza con un mensaje
+    with pytest.raises(urllib.error.HTTPError):
+        llamar(base, "/api/configurar", {"carpeta_reportes": str(archivo / "no_es_carpeta")})
+    with pytest.raises(urllib.error.HTTPError):
+        llamar(base, "/api/configurar", {"carpeta_reportes": "  "})
