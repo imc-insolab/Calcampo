@@ -142,3 +142,14 @@ aleja de 1 (línea mal asignada) y si el equipo entrega datos fuera de rango.
 Basado en la guía de calibración de Ocean (MNL-1015): polinomio de orden 3,
 centro subpíxel, picos sin saturar y prioridad a las líneas prominentes de
 Hg-Ar que lista Ocean.
+
+## Coeficientes de fábrica
+
+La primera vez que se conecta un espectrómetro real, Calcampo guarda sus coeficientes de longitud de
+onda en `coeficientes_fabrica.json` (por número de serie). Si ya existen reportes de ese equipo, toma
+los del más antiguo. Ese registro no se sobrescribe nunca: la tarjeta «Equipo» lo muestra con botones
+para copiar cada valor y los pasos para volver a ingresarlos en OceanView, y el reporte lo incluye
+como columna «De fábrica». Conserve este archivo al reinstalar.
+
+Calcampo no escribe coeficientes en el equipo: el SDK OceanDirect 3.x no ofrece esa función (se
+quitó en la versión 2.0.0), así que se ingresan en OceanView.

@@ -307,16 +307,24 @@ def generar_html(datos: dict) -> str:
         previa = lecturas[-2]["resultado"] if len(lecturas) > 1 else ini
         recomendados = previa.get("coeficientes_recomendados") or ini.get("coeficientes_recomendados")
         en_equipo = lecturas[-1].get("coeficientes_equipo") if len(lecturas) > 1 else None
+        fab = (datos.get("coeficientes_fabrica") or {}).get("coeficientes")
         filas = "".join(
-            f"<tr><td>{NOMBRES_COEF[i]}</td><td>{x(ini['coeficientes_actuales'][i])}</td>"
+            f"<tr><td>{NOMBRES_COEF[i]}</td>"
+            + (f"<td>{x(fab[i])}</td>" if fab else "")
+            + f"<td>{x(ini['coeficientes_actuales'][i])}</td>"
             f"<td>{x(recomendados[i]) if recomendados else '—'}</td>"
             + (f"<td>{x(en_equipo[i])}</td>" if en_equipo else "")
             + "</tr>"
             for i in range(4)
         )
         coef = ("<h2>Coeficientes de calibración</h2><p class=\"peq\">λ(p) = I + C1·p + C2·p² + C3·p³, con p el píxel desde 0.</p>"
-                '<table class="datos"><tr><th>Coeficiente</th><th>Antes (en el equipo)</th><th>Recomendado</th>'
+                '<table class="datos"><tr><th>Coeficiente</th>' + ("<th>De fábrica</th>" if fab else "")
+                + "<th>Antes (en el equipo)</th><th>Recomendado</th>"
                 + ("<th>Después (en el equipo)</th>" if en_equipo else "") + f"</tr>{filas}</table>")
+        if fab:
+            f = datos["coeficientes_fabrica"]
+            coef += (f'<p class="peq">De fábrica: primeros coeficientes registrados para este equipo '
+                     f'({e(f.get("origen") or "")}, {e((f.get("fecha") or "")[:10])}).</p>')
         if previa.get("r2") is not None:
             coef += (f'<p class="peq">Ajuste con los coeficientes recomendados: R² = {previa["r2"]:.8f}; '
                      f'error estándar = {n(previa.get("error_estandar_nm"), 4)} nm; '

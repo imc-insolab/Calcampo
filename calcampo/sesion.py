@@ -24,6 +24,7 @@ import numpy as np
 from .calibracion import Configuracion, Resultado
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from . import reporte
+from .fabrica import RegistroCorrupto, RegistroFabrica, mas_antiguos_en_reportes
 from . import medicion as med
 from .medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
 
@@ -81,7 +82,8 @@ def resultado_a_dict(r: Resultado) -> dict:
 
 
 class Sesion:
-    def __init__(self, carpeta_reportes: str | Path | None = "reportes", archivo_ajustes: str | Path | None = None):
+    def __init__(self, carpeta_reportes: str | Path | None = "reportes", archivo_ajustes: str | Path | None = None,
+                 archivo_fabrica: str | Path | None = None):
         # La carpeta elegida por el usuario se recuerda entre sesiones en archivo_ajustes.
         self.archivo_ajustes = None if archivo_ajustes is None else Path(archivo_ajustes)
         ajustes = self._leer_ajustes()
@@ -89,6 +91,9 @@ class Sesion:
         guardada = ajustes.get("carpeta_reportes")
         self.carpeta_reportes = Path(carpeta_reportes or guardada or "reportes").resolve()
         self.ultimo_reporte: Path | None = None
+        # Coeficientes de fábrica por número de serie (persistente; nunca se sobrescribe)
+        self.fabrica = None if archivo_fabrica is None else RegistroFabrica(archivo_fabrica)
+        self.aviso_fabrica: str | None = None
         self.numero_reporte: str | None = None
         self._candado = threading.Lock()
         self.equipo = None
@@ -192,6 +197,8 @@ class Sesion:
             "carpetas_recientes": self.carpetas_recientes,
             "ultimo_reporte": None if self.ultimo_reporte is None else str(self.ultimo_reporte),
             "reporte_pendiente": self.reporte_pendiente,
+            "coeficientes_fabrica": self.coeficientes_fabrica(),
+            "aviso_fabrica": self.aviso_fabrica,
             "lecturas": [self._resumen_lectura(l) for l in self.lecturas],
             "seleccion": self.seleccion,
             "historial": [] if info is None else reporte.historial(self.carpeta_reportes, info.numero_serie)[:5],
@@ -236,6 +243,7 @@ class Sesion:
             "espectros": {} if lecturas else self.espectros,
             "lecturas": lecturas,
             "lecturas_sesion": len(self.lecturas),
+            "coeficientes_fabrica": self.coeficientes_fabrica(),
             "simulado": self.simulado,
         }
 
@@ -423,6 +431,41 @@ class Sesion:
                 self._serie_config = self.equipo.info.numero_serie
             self.etapa = LISTO_LAMPARA
             self.mensaje = "Encienda la lámpara Hg-Ar, conecte la fibra y espere al menos 5 minutos a que se caliente y estabilice."
+            self._registrar_fabrica()
+
+    def _registrar_fabrica(self) -> None:
+        """La primera vez que se conecta un equipo, guarda sus coeficientes como «de fábrica»."""
+        self.aviso_fabrica = None
+        if self.fabrica is None or not self.equipo or self.simulado:
+            return
+        info = self.equipo.info
+        try:
+            if self.fabrica.obtener(info.numero_serie) is not None:
+                return
+            antiguos = mas_antiguos_en_reportes(self.carpeta_reportes, info.numero_serie)
+            if antiguos:
+                coef, fecha = antiguos
+                origen = f"reporte más antiguo de Calcampo ({fecha.replace('T', ' ')})"
+            else:
+                coef, fecha, origen = info.coeficientes[:4], None, "primera conexión con Calcampo"
+            self.fabrica.registrar(info.numero_serie, coef, info.modelo, info.n_pixeles, origen, fecha)
+        except (RegistroCorrupto, OSError) as e:
+            self.aviso_fabrica = str(e)
+
+    def coeficientes_fabrica(self) -> dict | None:
+        if self.fabrica is None or not self.equipo:
+            return None
+        try:
+            registro = self.fabrica.obtener(self.equipo.info.numero_serie)
+        except RegistroCorrupto:
+            return None
+        if registro is None:
+            return None
+        actuales = np.asarray(self.equipo.info.coeficientes[:4], float)
+        p = np.arange(self.equipo.info.n_pixeles)
+        dif = np.abs(np.polynomial.polynomial.polyval(p, actuales)
+                     - np.polynomial.polynomial.polyval(p, np.asarray(registro["coeficientes"], float))).max()
+        return dict(registro, diferencia_max_nm=float(dif), iguales=bool(dif < 1e-6))
 
     def liberar(self):
         """Cierra el equipo para que otro programa pueda escribir los coeficientes."""

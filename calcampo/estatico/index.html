@@ -102,6 +102,7 @@
       <dl class="dato" id="equipo-datos"></dl>
       <div class="resol"><small>Resolución del equipo</small><div id="equipo-resol"></div></div>
       <ul class="avisos" id="equipo-avisos"></ul>
+      <div id="fabrica"></div>
       <div id="historial"></div>
       <details style="margin-top:10px">
         <summary>Tolerancia y resolución</summary>
@@ -354,6 +355,7 @@ function pintar(e) {
         <span>${esc((h.fecha || "").replace("T", " ").slice(0, 16))}</span><span>${hv[h.veredicto] || "—"}${h.verificado ? " · verificado" : ""}</span>
         <span>${h.resolucion_nm ? fmt(h.resolucion_nm, 2) + " nm" : ""}</span></a>`).join("") : "";
     $("equipo-avisos").innerHTML = q.avisos.map(a => `<li>${esc(a)}</li>`).join("");
+    pintarFabrica(e);
     if (document.activeElement !== $("c-factor")) $("c-factor").value = e.config.factor_tolerancia;
     if (document.activeElement !== $("c-resol")) $("c-resol").value = e.config.resolucion_esperada_nm ?? "";
     const cond = e.condiciones, campos = { "c-fibra": cond.fibra, "c-ranura": cond.ranura, "c-horas": cond.horas_lampara, "c-temp": cond.temperatura_ambiente_c, "c-resp": cond.responsable, "c-obs": cond.observaciones };
@@ -502,6 +504,25 @@ function pintarResultado(id, r, tipo, coefCambiados) {
   $(id).innerHTML = h;
   $(id).querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => copiar(b));
   if (r.lineas && r.lineas.length) dibujar(tipo, r);
+}
+
+function pintarFabrica(e) {
+  const f = e.coeficientes_fabrica, caja = $("fabrica");
+  if (!f) {
+    caja.innerHTML = e.aviso_fabrica ? `<div class="hallazgo advertencia">${esc(e.aviso_fabrica)}</div>` : "";
+    return;
+  }
+  const abierto = caja.querySelector("details")?.open;
+  const n = ["I (intercepto)", "C1", "C2", "C3"];
+  caja.innerHTML = `<details style="margin-top:10px"${abierto ? " open" : ""}>
+    <summary>Coeficientes de fábrica · ${f.iguales ? "iguales a los actuales" : "distintos de los actuales (hasta " + fmt(f.diferencia_max_nm, 3) + " nm)"}</summary>
+    <p class="nota">Primeros coeficientes registrados para este equipo (${esc(f.origen || "")}, ${esc((f.fecha || "").replace("T", " ").slice(0, 16))}). No se modifican nunca.</p>
+    <div>${f.coeficientes.map((c, i) => `<div class="coef-fila">
+      <div><small>${n[i]}</small><b>${exp(c)}</b></div>
+      <button class="chico secundario" data-copiar="${exp(c)}">Copiar</button></div>`).join("")}</div>
+    ${f.iguales ? "" : `<p class="nota"><b>Para volver a ellos:</b> pulse «Liberar equipo» (paso 4), abra OceanView, Add/Remove Controls › Wavelength Coefficients, contraseña <code>oceanfactory</code>, ingrese estos cuatro valores, Apply, cierre OceanView y pulse «Releer coeficientes». Luego mida de nuevo para confirmar.</p>`}
+  </details>`;
+  caja.querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => copiar(b));
 }
 
 async function copiar(boton) {

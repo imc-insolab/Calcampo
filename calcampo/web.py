@@ -178,7 +178,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     url_local = f"http://localhost:{args.puerto}"
-    sesion = Sesion(args.reportes, archivo_ajustes=Path("calcampo_ajustes.json"))
+    sesion = Sesion(args.reportes, archivo_ajustes=Path("calcampo_ajustes.json"),
+                    archivo_fabrica=Path("coeficientes_fabrica.json"))
     try:
         servidor = Servidor(("0.0.0.0", args.puerto), crear_manejador(sesion, args.simulado))
     except OSError:
