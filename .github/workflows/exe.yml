@@ -10,9 +10,14 @@ jobs:
   exe:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}  # por nombre de rama (el checkout por SHA falla en este repositorio)
+      # El repositorio usa objetos SHA-256, que actions/checkout no admite: se clona con git directamente.
+      - name: Obtener el código
+        shell: pwsh
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 --branch "$env:GITHUB_REF_NAME" "https://x-access-token:$env:TOKEN@github.com/$env:GITHUB_REPOSITORY.git" .
+          git log -1 --oneline
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
