@@ -190,9 +190,17 @@ def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool
     return "".join(partes)
 
 
+def _nota_seleccion(datos: dict, lecturas: list[dict]) -> str:
+    total = datos.get("lecturas_sesion")
+    if not total or total == len(lecturas):
+        return ""
+    return (f'<p class="peq">Este reporte incluye {len(lecturas)} de las {total} lecturas de la sesión '
+            f'(lecturas {", ".join(str(l["n"]) for l in lecturas)}), elegidas por el usuario.</p>')
+
+
 def _titulo_lectura(l: dict, lecturas: list[dict]) -> str:
     if len(lecturas) == 1:
-        return "Medición inicial"
+        return "Medición inicial" if l["n"] == 1 else f"Lectura {l['n']}"
     if l is lecturas[0]:
         return "Lectura 1: antes del cambio de coeficientes"
     if l is lecturas[-1]:
@@ -379,6 +387,7 @@ El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó
 (prioridad a las líneas prominentes de Hg-Ar que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
 Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).</p></section>
 
+{_nota_seleccion(datos, lecturas)}
 {_antes_y_despues(lecturas)}
 {f'<section class="junto">{coef}</section>' if coef else ""}
 {"".join(f"<section>{_bloque_resultado(_titulo_lectura(l, lecturas), l['resultado'], l.get('espectro'), l is lecturas[0])}</section>" for l in lecturas)}

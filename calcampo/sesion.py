@@ -103,6 +103,7 @@ class Sesion:
         # Todas las lecturas de la sesión, en orden: la primera es el "antes" y la última el "después"
         # (cada cambio de coeficientes seguido de una lectura nueva agrega una).
         self.lecturas: list[dict] = []
+        self.seleccion: list[int] | None = None  # lecturas elegidas para el reporte (None = todas)
         self.reporte_pendiente = False  # hay cambios que no se han guardado en el reporte
         self.espectros: dict[str, dict] = {}
         self.config = Configuracion()
@@ -192,14 +193,38 @@ class Sesion:
             "ultimo_reporte": None if self.ultimo_reporte is None else str(self.ultimo_reporte),
             "reporte_pendiente": self.reporte_pendiente,
             "lecturas": [self._resumen_lectura(l) for l in self.lecturas],
+            "seleccion": self.seleccion,
             "historial": [] if info is None else reporte.historial(self.carpeta_reportes, info.numero_serie)[:5],
         }
 
     # -- reporte --------------------------------------------------------
+    def elegir_lecturas(self, numeros) -> None:
+        """Lecturas que van en el reporte (números de lectura); None o vacío = todas."""
+        if numeros is None:
+            self.seleccion = None
+            return
+        validos = {l["n"] for l in self.lecturas}
+        elegidas = sorted({int(n) for n in numeros} & validos)
+        if self.lecturas and not elegidas:
+            raise ValueError("Elija al menos una lectura para el reporte")
+        self.seleccion = None if set(elegidas) == validos else elegidas
+        self.reporte_pendiente = True
+
+    def lecturas_del_reporte(self) -> list[dict]:
+        if not self.seleccion:
+            return self.lecturas
+        return [l for l in self.lecturas if l["n"] in self.seleccion]
+
     def datos_reporte(self) -> dict | None:
         if not self.resultados or not self.equipo:
             return None
         estado = self.estado()
+        lecturas = self.lecturas_del_reporte()
+        resultados = self.resultados
+        if lecturas:  # coherente con la selección: la primera es el antes y la última el después
+            resultados = {"inicial": lecturas[0]["resultado"]}
+            if len(lecturas) > 1:
+                resultados["verificacion"] = lecturas[-1]["resultado"]
         return {
             "numero_reporte": self.numero_reporte,
             "fecha_reporte": datetime.now().isoformat(timespec="seconds"),
@@ -207,9 +232,10 @@ class Sesion:
             "resolucion": estado["resolucion"],
             "condiciones": dict(self.condiciones),
             "factor_tolerancia": self.config.factor_tolerancia,
-            "resultados": self.resultados,
-            "espectros": self.espectros,
-            "lecturas": self.lecturas,
+            "resultados": resultados,
+            "espectros": {} if lecturas else self.espectros,
+            "lecturas": lecturas,
+            "lecturas_sesion": len(self.lecturas),
             "simulado": self.simulado,
         }
 
@@ -448,6 +474,7 @@ class Sesion:
             self.ultimo_reporte = None
             self.reporte_pendiente = False
             self.lecturas.clear()
+            self.seleccion = None
             self.resultados.clear()
             self.espectros.clear()
             self.plan = None

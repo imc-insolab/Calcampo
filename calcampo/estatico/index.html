@@ -227,6 +227,11 @@
     <h3 id="dlg-titulo">Reporte de calibración</h3>
     <div id="dlg-veredicto"></div>
     <p class="nota" id="dlg-texto"></p>
+    <div id="dlg-lecturas-caja">
+      <p style="margin:6px 0 4px;font-weight:600">Lecturas que van en el reporte</p>
+      <p class="nota" style="margin:0 0 6px">La primera marcada es el «antes» y la última el «después».</p>
+      <div id="dlg-lecturas"></div>
+    </div>
     <label>Carpeta donde guardar el reporte (en el computador de la app)
       <input type="text" id="dlg-carpeta" list="dlg-recientes" autocomplete="off" spellcheck="false"></label>
     <datalist id="dlg-recientes"></datalist>
@@ -235,6 +240,7 @@
     <label>Observaciones<textarea id="dlg-obs" rows="3" maxlength="1000"></textarea></label>
     <p class="error oculto" id="dlg-error"></p>
     <button id="dlg-ver">Guardar y ver reporte (imprimir o PDF)</button>
+    <p class="nota" style="margin:8px 0 0;text-align:center"><a href="/reporte" id="dlg-previa">Vista previa sin guardar</a></p>
     <div style="height:8px"></div>
     <button class="secundario" id="dlg-cerrar">Ahora no</button>
   </div>
@@ -548,9 +554,18 @@ function pedirReporte(e, ini, ver) {
   $("dlg-veredicto").innerHTML = `<div class="veredicto ${r.veredicto}">${VEREDICTOS[r.veredicto] || esc(r.veredicto)}</div>`;
   const n = (e.lecturas || []).length;
   $("dlg-texto").textContent = (n > 1
-    ? `Lectura ${n} terminada. El reporte ${e.numero_reporte || ""} muestra los coeficientes y los resultados antes (lectura 1) y después (lectura ${n}).`
-    : `Medición inicial terminada. Si cambia los coeficientes y mide de nuevo, el reporte ${e.numero_reporte || ""} mostrará el antes y el después.`)
+    ? `Reporte ${e.numero_reporte || ""}: la sesión tiene ${n} lecturas. Elija cuáles incluir; el reporte compara coeficientes y resultados de la primera y la última elegidas.`
+    : `Reporte ${e.numero_reporte || ""}: incluye la medición inicial. Si cambia los coeficientes y mide de nuevo, mostrará el antes y el después.`)
    ;
+  const sel = e.seleccion;
+  $("dlg-lecturas").innerHTML = (e.lecturas || []).map((l, i, todas) => {
+    const cambio = i > 0 && JSON.stringify(l.coeficientes) !== JSON.stringify(todas[i - 1].coeficientes);
+    const hora = (l.fecha || "").slice(11, 16);
+    return `<label class="check" style="margin:2px 0"><input type="checkbox" class="dlg-lectura" value="${l.n}" ${!sel || sel.includes(l.n) ? "checked" : ""}>
+      Lectura ${l.n} · ${esc(hora)} · ${esc((VEREDICTOS[l.veredicto] || l.veredicto || "").replace(/<[^>]*>/g, "").split(":")[0])}
+      · RMS ${fmt(l.rms_nm, 4)} nm${cambio ? " · coeficientes cambiados" : ""}</label>`;
+  }).join("");
+  $("dlg-lecturas-caja").classList.toggle("oculto", (e.lecturas || []).length < 2);
   $("dlg-carpeta").value = e.carpeta_reportes || "";
   $("dlg-recientes").innerHTML = (e.carpetas_recientes || []).map(c => `<option value="${esc(c)}">`).join("");
   $("dlg-resp").value = e.condiciones.responsable || "";
@@ -558,12 +573,28 @@ function pedirReporte(e, ini, ver) {
   $("dlg-error").classList.add("oculto");
   $("dlg-reporte").classList.remove("oculto");
 }
+function lecturasElegidas() {
+  return [...document.querySelectorAll(".dlg-lectura:checked")].map(c => parseInt(c.value, 10));
+}
+$("dlg-previa").onclick = async ev => {
+  ev.preventDefault();
+  const ventana = window.open("about:blank", "_blank");
+  try {
+    if ((estado.lecturas || []).length > 1) pintar(await api("/api/lecturas_reporte", { lecturas: lecturasElegidas() }));
+    if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
+  } catch (err) {
+    if (ventana) ventana.close();
+    $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto");
+  }
+};
 $("dlg-cerrar").onclick = () => $("dlg-reporte").classList.add("oculto");
 $("dlg-ver").onclick = async () => {
   const ventana = window.open("about:blank", "_blank");  // abrir ya, para que el navegador no la bloquee
   try {
-    pintar(await api("/api/guardar_reporte", { carpeta_reportes: $("dlg-carpeta").value,
-      condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } }));
+    const cuerpo = { carpeta_reportes: $("dlg-carpeta").value,
+      condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } };
+    if ((estado.lecturas || []).length > 1) cuerpo.lecturas = lecturasElegidas();
+    pintar(await api("/api/guardar_reporte", cuerpo));
     $("c-resp").value = $("dlg-resp").value; $("c-obs").value = $("dlg-obs").value;
     if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
     $("dlg-reporte").classList.add("oculto");

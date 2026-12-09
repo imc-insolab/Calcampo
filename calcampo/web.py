@@ -138,7 +138,11 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])
                     if datos.get("condiciones"):
                         sesion.configurar(condiciones=datos["condiciones"])
+                    if "lecturas" in datos:
+                        sesion.elegir_lecturas(datos["lecturas"])
                     sesion.guardar_reporte_pedido()
+                elif ruta == "/api/lecturas_reporte":
+                    sesion.elegir_lecturas(datos.get("lecturas"))
                 elif ruta == "/api/adquisicion":
                     sesion.configurar_adquisicion(datos.get("config"), bool(datos.get("recomendada")))
                 elif ruta == "/api/lampara":

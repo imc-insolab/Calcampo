@@ -283,3 +283,32 @@ def test_validacion_con_correcciones():
     validar_crudo(y, 65535, {"oscuro_electrico": True})  # con oscuro eléctrico sí, un poco
     with pytest.raises(EspectroInvalido, match="no linealidad"):
         validar_crudo(np.array([0.0, 1e6]), 65535, {"no_linealidad": True})  # divergencia como en el SR2
+
+
+def test_elegir_lecturas_del_reporte(servidor, tmp_path):
+    base, sesion = servidor
+    sesion.carpeta_reportes = tmp_path
+    llamar(base, "/api/conectar", {"simulado": True})
+    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/oscuro", {}); esperar(base)
+    for _ in range(2):
+        llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
+        llamar(base, "/api/lampara", {}); esperar(base)
+        llamar(base, "/api/oscuro", {}); e = esperar(base)
+    assert len(e["lecturas"]) == 3 and e["seleccion"] is None
+    with pytest.raises(urllib.error.HTTPError):
+        llamar(base, "/api/guardar_reporte", {"lecturas": []})
+    e = llamar(base, "/api/guardar_reporte", {"lecturas": [1, 3]})
+    assert e["seleccion"] == [1, 3]
+    html = Path(e["ultimo_reporte"]).read_text(encoding="utf-8")
+    assert "incluye 2 de las 3 lecturas" in html and "Lectura 3: después del cambio" in html
+    assert "Lectura 2" not in html
+    datos = json.loads(Path(e["ultimo_reporte"]).with_suffix(".json").read_text(encoding="utf-8"))
+    assert [l["n"] for l in datos["lecturas"]] == [1, 3]
+    # Solo una lectura: sin antes y después
+    llamar(base, "/api/lecturas_reporte", {"lecturas": [2]})
+    html = urllib.request.urlopen(base + "/reporte").read().decode()
+    assert "Antes y después" not in html and "incluye 1 de las 3 lecturas" in html
+    # Todas otra vez
+    e = llamar(base, "/api/lecturas_reporte", {"lecturas": [1, 2, 3]})
+    assert e["seleccion"] is None
