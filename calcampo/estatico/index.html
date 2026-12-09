@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d5c">
+<title>Calcampo · Verificación de longitud de onda</title>
+<style>
+  :root {
+    --fondo: #f3f5f7; --tarjeta: #ffffff; --texto: #1b2530; --suave: #5b6876; --borde: #dde3e9;
+    --primario: #0f3d5c; --primario-claro: #e3eef6; --ok: #1d7a46; --ok-fondo: #e4f4ea;
+    --mal: #b3261e; --mal-fondo: #fbe9e7; --aviso: #8a5a00; --aviso-fondo: #fff3d6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--fondo); color: var(--texto); -webkit-text-size-adjust: 100%; }
+  header { background: var(--primario); color: #fff; padding: 14px 16px calc(14px + env(safe-area-inset-top) * 0); }
+  header h1 { margin: 0; font-size: 1.15rem; font-weight: 650; }
+  header p { margin: 2px 0 0; font-size: .85rem; opacity: .8; }
+  main { max-width: 760px; margin: 0 auto; padding: 12px 12px 48px; }
+  section { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 12px; padding: 14px 14px 16px; margin: 12px 0; }
+  h2 { font-size: 1rem; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h3 { font-size: .95rem; margin: 16px 0 8px; }
+  .num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+         background: var(--primario-claro); color: var(--primario); font-size: .8rem; font-weight: 700; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 12px 16px; min-height: 46px; cursor: pointer;
+           background: var(--primario); color: #fff; font-weight: 600; width: 100%; }
+  button.secundario { background: var(--primario-claro); color: var(--primario); }
+  button.chico { width: auto; min-height: 34px; padding: 6px 10px; font-size: .85rem; }
+  button:disabled { opacity: .45; cursor: default; }
+  .fila { display: flex; gap: 8px; flex-wrap: wrap; }
+  .fila > * { flex: 1 1 160px; }
+  .mensaje { background: var(--primario-claro); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; }
+  .error { background: var(--mal-fondo); color: var(--mal); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; }
+  .dato { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .92rem; }
+  .dato dt { color: var(--suave); } .dato dd { margin: 0; font-variant-numeric: tabular-nums; }
+  label { display: block; font-size: .9rem; color: var(--suave); margin-bottom: 8px; }
+  input[type=number], input[type=text], textarea, select { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--texto); margin: 8px 0 12px; }
+  .pasos { display: flex; gap: 6px; margin-bottom: 12px; }
+  .pasos span { flex: 1; text-align: center; font-size: .78rem; padding: 6px 2px; border-radius: 8px; background: #eef1f4; color: var(--suave); }
+  .pasos span.activo { background: var(--primario); color: #fff; }
+  .pasos span.hecho { background: var(--ok-fondo); color: var(--ok); }
+  .veredicto { border-radius: 10px; padding: 12px; font-weight: 700; margin-bottom: 10px; }
+  .veredicto.calibrado { background: var(--ok-fondo); color: var(--ok); }
+  .veredicto.fuera_de_tolerancia { background: var(--aviso-fondo); color: var(--aviso); }
+  .veredicto.no_concluyente { background: var(--mal-fondo); color: var(--mal); }
+  .hallazgo { border-left: 4px solid; padding: 6px 10px; margin: 6px 0; border-radius: 4px; font-size: .92rem; }
+  .hallazgo.error { border-color: var(--mal); background: var(--mal-fondo); color: var(--texto); }
+  .hallazgo.advertencia { border-color: var(--aviso); background: var(--aviso-fondo); }
+  .resol { background: var(--primario-claro); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+  .resol small { display: block; color: var(--primario); font-size: .78rem; font-weight: 600; }
+  .resol b { font-size: 1.15rem; }
+  .hist { display: flex; gap: 8px; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--borde); color: var(--texto); text-decoration: none; font-size: .88rem; }
+  .hist span:last-child { color: var(--suave); }
+  a.boton { display: block; text-align: center; text-decoration: none; border-radius: 10px; padding: 12px 16px; background: var(--primario); color: #fff; font-weight: 600; }
+  .avisos { color: var(--suave); font-size: .85rem; padding-left: 18px; }
+  .metricas { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; }
+  .metricas div { background: #f6f8fa; border-radius: 8px; padding: 8px 10px; }
+  .metricas small { display: block; color: var(--suave); font-size: .78rem; }
+  .metricas b { font-variant-numeric: tabular-nums; }
+  .tabla { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: collapse; width: 100%; font-size: .86rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 6px; border-bottom: 1px solid var(--borde); text-align: right; white-space: nowrap; }
+  th { color: var(--suave); font-weight: 600; font-size: .78rem; }
+  th:first-child, td:first-child { text-align: left; }
+  .si { color: var(--ok); font-weight: 700; } .no { color: var(--mal); font-weight: 700; }
+  .coef-fila { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--borde); }
+  .coef-fila > div { flex: 1; min-width: 0; }
+  .coef-fila small { display: block; color: var(--suave); font-size: .78rem; }
+  .coef-fila b { display: block; font-variant-numeric: tabular-nums; word-break: break-all; }
+  .coef-fila span { display: block; color: var(--suave); font-size: .78rem; font-variant-numeric: tabular-nums; word-break: break-all; }
+  svg { width: 100%; height: auto; display: block; background: #fbfcfd; border: 1px solid var(--borde); border-radius: 8px; }
+  .girando { display: inline-block; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent;
+             border-radius: 50%; animation: g .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
+  @keyframes g { to { transform: rotate(360deg); } }
+  .vivo-punto { width: 10px; height: 10px; border-radius: 50%; background: #c62828; display: inline-block; animation: p 1.2s ease-in-out infinite; }
+  @keyframes p { 50% { opacity: .25; } }
+  details summary { cursor: pointer; color: var(--primario); font-weight: 600; }
+  .oculto { display: none !important; }
+  #dlg-reporte, .dialogo { position: fixed; inset: 0; background: rgba(15,30,45,.55); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px; }
+  #dlg-reporte .caja, .dialogo .caja { background: var(--tarjeta); border-radius: 14px; padding: 16px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+  #dlg-reporte h3, .dialogo h3 { margin: 0 0 6px; font-size: 1.1rem; }
+  @media (min-width: 640px) { #dlg-reporte, .dialogo { align-items: center; } }
+  .nota { font-size: .85rem; color: var(--suave); margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Calcampo</h1>
+  <p>Verificación de la calibración en longitud de onda con lámpara Hg-Ar</p>
+</header>
+<main>
+  <section id="sec-equipo">
+    <h2><span class="num">1</span> Equipo</h2>
+    <div id="equipo-sin">
+      <p class="nota" style="margin:0 0 10px">Conecte el espectrómetro por USB al computador donde corre Calcampo (y cierre OceanView). Encienda la lámpara Hg-Ar desde ya: necesita calentarse unos minutos.</p>
+      <label class="check"><input type="checkbox" id="simulado"> Usar equipo simulado (para practicar)</label>
+      <button id="b-conectar">Conectar espectrómetro</button>
+    </div>
+    <div id="equipo-con" class="oculto">
+      <dl class="dato" id="equipo-datos"></dl>
+      <div class="resol"><small>Resolución del equipo</small><div id="equipo-resol"></div></div>
+      <ul class="avisos" id="equipo-avisos"></ul>
+      <div id="fabrica"></div>
+      <div id="historial"></div>
+      <details style="margin-top:10px">
+        <summary>Tolerancia y resolución</summary>
+        <p class="nota">La tolerancia es una fracción de la resolución medida con los propios picos de la lámpara.</p>
+        <div class="fila" style="margin-top:8px">
+          <label>Factor de tolerancia (× resolución)<input type="number" id="c-factor" step="0.05" min="0.05" max="5"></label>
+          <label>Resolución esperada del equipo (nm, opcional)<input type="number" id="c-resol" step="0.01" min="0"></label>
+        </div>
+        <h3>Condiciones de la medición</h3>
+        <p class="nota">Quedan registradas con el resultado: la calibración deriva con el tiempo y el ambiente.</p>
+        <div class="fila" style="margin-top:8px">
+          <label>Fibra (p. ej. 50 µm, 1 m)<input type="text" id="c-fibra" maxlength="80"></label>
+          <label>Ranura (p. ej. 25 µm)<input type="text" id="c-ranura" maxlength="80"></label>
+          <label>Horas de uso de la lámpara<input type="number" id="c-horas" min="0"></label>
+          <label>Temperatura ambiente (°C)<input type="number" id="c-temp" step="0.1"></label>
+          <label>Responsable (para el reporte)<input type="text" id="c-resp" maxlength="80"></label>
+        </div>
+        <label>Observaciones (aparecen en el reporte)<textarea id="c-obs" rows="2" maxlength="1000"></textarea></label>
+        <button class="secundario" id="b-config">Guardar</button>
+      </details>
+    </div>
+  </section>
+
+  <section id="sec-medir" class="oculto">
+    <h2><span class="num">2</span> <span id="titulo-medir">Medición inicial</span></h2>
+    <div class="pasos"><span id="p-lampara">Lámpara</span><span id="p-oscuro">Oscuro</span><span id="p-resultado">Resultado</span></div>
+    <p class="mensaje" id="mensaje"></p>
+    <p class="error oculto" id="error"></p>
+    <button id="b-accion"></button>
+    <p class="nota" id="grupos"></p>
+    <details id="adq" style="margin-top:10px">
+      <summary>Parámetros de adquisición: <span id="adq-resumen"></span></summary>
+      <p class="nota">Por defecto se usa la configuración recomendada para este equipo: modo automático, que ajusta el tiempo de integración y los promedios para cada grupo de picos sin saturar. Los valores usados quedan en el reporte.</p>
+      <label>Modo<select id="a-modo">
+        <option value="automatico">Automático (recomendado)</option>
+        <option value="manual">Manual: un tiempo y unos promedios fijos</option></select></label>
+      <div class="fila" id="a-manual">
+        <label>Tiempo de integración (ms)<input type="number" id="a-tiempo_manual_ms" step="any" min="0"></label>
+        <label>Promedios<input type="number" id="a-promedios_manual" step="1" min="1"></label>
+      </div>
+      <div class="fila" id="a-auto">
+        <label>Nivel objetivo de la cima (% de la escala)<input type="number" id="a-nivel_objetivo" step="1" min="20" max="95"></label>
+        <label>Relación señal/ruido buscada<input type="number" id="a-snr_objetivo" step="10" min="10"></label>
+        <label>Promedios máximos<input type="number" id="a-promedios_max" step="1" min="1"></label>
+        <label>Tiempo máximo por grupo (s)<input type="number" id="a-tiempo_max_grupo_s" step="any" min="0.1"></label>
+        <label>Tiempo de integración máximo (ms)<input type="number" id="a-tiempo_max_ms" step="any" min="0"></label>
+        <label>Factor para agrupar picos<input type="number" id="a-factor_agrupacion" step="0.1" min="1"></label>
+      </div>
+      <div class="fila">
+        <label>SNR mínima para detectar un pico<input type="number" id="a-snr_minimo" step="1" min="3"></label>
+      </div>
+      <p class="nota" id="a-equipo"></p>
+      <p class="nota" id="a-correcciones"></p>
+      <p class="nota">Las correcciones del equipo (oscuro eléctrico, no linealidad y boxcar) se eligen en la ventana que aparece al pulsar «Medir lámpara». El oscuro se mide siempre con los mismos parámetros que la lámpara.</p>
+      <p class="error oculto" id="a-error"></p>
+      <div class="fila">
+        <button class="secundario" id="a-guardar">Guardar parámetros</button>
+        <button class="secundario" id="a-reco">Volver a los recomendados</button>
+      </div>
+    </details>
+  </section>
+
+  <section id="sec-vivo" class="oculto">
+    <h2><span class="vivo-punto"></span> Espectro en tiempo real</h2>
+    <p class="nota" id="vivo-info" style="margin:0 0 8px"></p>
+    <svg id="graf-vivo" viewBox="0 0 600 240" role="img" aria-label="Último espectro adquirido por el equipo"></svg>
+    <p class="nota">Cuentas crudas del último espectro adquirido; la línea roja es la saturación del detector. Cada tiempo de integración se ajusta para un grupo de picos, así que es normal que en los tiempos largos saturen los picos más fuertes (esos se miden en otro tiempo).</p>
+  </section>
+
+  <section id="sec-inicial" class="oculto">
+    <h2><span class="num">3</span> Resultado inicial</h2>
+    <div id="res-inicial"></div>
+  </section>
+
+  <section id="sec-verif-pasos" class="oculto">
+    <h2><span class="num">4</span> Ingresar coeficientes y verificar</h2>
+    <ol class="nota" style="padding-left:18px;color:var(--texto)">
+      <li>Pulse <b>Liberar equipo</b> para que otro programa pueda usarlo.</li>
+      <li>En OceanView, anote o guarde primero los coeficientes actuales como respaldo; luego ingrese los recomendados en el equipo y cierre OceanView.</li>
+      <li>Pulse <b>Releer coeficientes</b> y repita la medición (lámpara y oscuro).</li>
+    </ol>
+    <div class="fila">
+      <button class="secundario" id="b-liberar">Liberar equipo</button>
+      <button id="b-releer">Releer coeficientes</button>
+    </div>
+  </section>
+
+  <section id="sec-verif" class="oculto">
+    <h2><span class="num">5</span> Resultado de la verificación</h2>
+    <div id="res-verif"></div>
+  </section>
+
+  <section id="sec-reiniciar" class="oculto">
+    <h2>Reporte de calibración</h2>
+    <p class="nota" id="reporte-info" style="margin:0 0 10px"></p>
+    <button id="b-reporte">Guardar reporte…</button>
+    <p class="nota" style="margin:8px 0 0"><a href="/reporte" target="_blank">Vista previa sin guardar</a></p>
+    <div style="height:10px"></div>
+    <button class="secundario" id="b-reiniciar">Empezar una verificación nueva</button>
+  </section>
+</main>
+
+<div id="dlg-antes" class="dialogo oculto" role="dialog" aria-modal="true" aria-labelledby="dlg-antes-titulo">
+  <div class="caja">
+    <h3 id="dlg-antes-titulo">Antes de medir: correcciones del equipo</h3>
+    <p class="nota">Elija si el espectrómetro aplica sus propias correcciones. Lo recomendado para calibrar en longitud de onda es dejarlas <b>desactivadas</b> y el boxcar en 0: Calcampo resta su propio oscuro y el centro de los picos no mejora con ellas. En el SR2, la corrección de no linealidad deformaba los datos.</p>
+    <label class="check"><input type="checkbox" id="k-oscuro"> Corrección de oscuro eléctrico</label>
+    <label class="check"><input type="checkbox" id="k-linealidad"> Corrección de no linealidad</label>
+    <label>Boxcar (0 = sin suavizado; n promedia 2n+1 píxeles y ensancha los picos)<input type="number" id="k-boxcar" min="0" max="50" step="1"></label>
+    <p class="nota oculto" id="k-aviso" style="color:#8a5a00;font-weight:600"></p>
+    <p class="error oculto" id="k-error"></p>
+    <button id="k-medir">Medir con estos ajustes</button>
+    <div style="height:8px"></div>
+    <div class="fila">
+      <button class="secundario" id="k-reco">Usar los recomendados</button>
+      <button class="secundario" id="k-cancelar">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<div id="dlg-reporte" class="oculto" role="dialog" aria-modal="true" aria-labelledby="dlg-titulo">
+  <div class="caja">
+    <h3 id="dlg-titulo">Reporte de calibración</h3>
+    <div id="dlg-veredicto"></div>
+    <p class="nota" id="dlg-texto"></p>
+    <div id="dlg-lecturas-caja">
+      <p style="margin:6px 0 4px;font-weight:600">Lecturas que van en el reporte</p>
+      <p class="nota" style="margin:0 0 6px">La primera marcada es el «antes» y la última el «después».</p>
+      <div id="dlg-lecturas"></div>
+    </div>
+    <label>Carpeta donde guardar el reporte (en el computador de la app)
+      <input type="text" id="dlg-carpeta" list="dlg-recientes" autocomplete="off" spellcheck="false"></label>
+    <datalist id="dlg-recientes"></datalist>
+    <p class="nota" style="margin:-4px 0 8px">Se crea si no existe. Dentro se guarda una subcarpeta por número de serie.</p>
+    <label>Responsable<input type="text" id="dlg-resp" maxlength="80"></label>
+    <label>Observaciones<textarea id="dlg-obs" rows="3" maxlength="1000"></textarea></label>
+    <p class="error oculto" id="dlg-error"></p>
+    <button id="dlg-ver">Guardar y ver reporte (imprimir o PDF)</button>
+    <p class="nota" style="margin:8px 0 0;text-align:center"><a href="/reporte" id="dlg-previa">Vista previa sin guardar</a></p>
+    <div style="height:8px"></div>
+    <button class="secundario" id="dlg-cerrar">Ahora no</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let estado = null, temporizador = null, graficados = {};
+
+const VEREDICTOS = {
+  calibrado: "✓ CALIBRADO: todas las líneas dentro de tolerancia",
+  fuera_de_tolerancia: "Fuera de tolerancia: se recomiendan coeficientes nuevos",
+  no_concluyente: "No concluyente: revise los mensajes",
+};
+const ESTADOS = { normal: "", saturado_estimado: "saturada (estimada)", saturado_descartado: "saturada (excluida)" };
+
+const fmt = (v, d = 3) => v == null ? "—" : Number(v).toFixed(d);
+const fmtG = v => v == null ? "—" : String(+Number(v).toPrecision(4));
+const fmtS = (v, d = 3) => v == null ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(d);
+const exp = v => v == null ? "—" : Number(v).toExponential(10);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function api(ruta, datos) {
+  const r = await fetch(ruta, datos === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(datos),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "Error");
+  return j;
+}
+
+async function accion(ruta, datos = {}) {
+  try { pintar(await api(ruta, datos)); }
+  catch (e) { $("error").textContent = e.message; $("error").classList.remove("oculto"); }
+  vigilar();
+}
+
+let temporizadorVivo = null, ultimoVivo = -1;
+function vigilar() {
+  clearTimeout(temporizador);
+  if (estado && estado.etapa === "trabajando") {
+    temporizador = setTimeout(actualizar, 800);
+    if (!temporizadorVivo) vivo();
+  }
+}
+
+async function vivo() {
+  temporizadorVivo = null;
+  try {
+    const v = await api("/api/en_vivo");
+    if (v.cuentas && v.n !== ultimoVivo) { ultimoVivo = v.n; dibujarVivo(v); }
+    if (v.cuentas) {
+      const pct = v.saturacion ? Math.round(100 * v.maximo / v.saturacion) : null;
+      $("vivo-info").textContent = `${v.adquiriendo ? esc(v.mensaje) + " · " : "Última adquisición · "}`
+        + `${v.tiempo_ms == null ? "" : fmt(v.tiempo_ms, 1) + " ms × " + v.promedios + " · "}`
+        + `máximo ${Math.round(v.maximo)} cuentas${pct == null ? "" : " (" + pct + " % de saturación)"} · #${v.n}`;
+    }
+    $("sec-vivo").classList.toggle("oculto", !v.cuentas);
+    $("sec-vivo").querySelector(".vivo-punto").style.visibility = v.adquiriendo ? "visible" : "hidden";
+    if (v.adquiriendo) temporizadorVivo = setTimeout(vivo, 500);
+  } catch { temporizadorVivo = setTimeout(vivo, 1500); }
+}
+
+function dibujarVivo(v) {
+  const W = 600, H = 240, m = { i: 46, d: 10, a: 10, b: 28 };
+  const x0 = v.lambda_nm[0], x1 = v.lambda_nm[v.lambda_nm.length - 1];
+  const ymin = Math.min(0, ...v.cuentas), ymax = Math.max(v.maximo * 1.08, 1);
+  const X = x => m.i + (x - x0) / (x1 - x0) * (W - m.i - m.d);
+  const Y = y => H - m.b - (y - ymin) / (ymax - ymin) * (H - m.a - m.b);
+  let s = "";
+  const paso = Math.pow(10, Math.floor(Math.log10((x1 - x0) / 5)));
+  const inc = (x1 - x0) / paso > 10 ? paso * 2 : paso;
+  for (let x = Math.ceil(x0 / inc) * inc; x <= x1; x += inc)
+    s += `<line x1="${X(x)}" x2="${X(x)}" y1="${m.a}" y2="${H - m.b}" stroke="#eef1f4"/><text x="${X(x)}" y="${H - 9}" font-size="11" text-anchor="middle" fill="#5b6876">${Math.round(x)}</text>`;
+  for (const f of [0, 0.5, 1]) {
+    const y = ymin + f * (ymax - ymin);
+    s += `<text x="${m.i - 4}" y="${Y(y) + 4}" font-size="10" text-anchor="end" fill="#5b6876">${Math.round(y)}</text>`;
+  }
+  if (v.saturacion && v.saturacion <= ymax)
+    s += `<line x1="${m.i}" x2="${W - m.d}" y1="${Y(v.saturacion)}" y2="${Y(v.saturacion)}" stroke="#b3261e" stroke-dasharray="5 4"/>`;
+  const pts = v.lambda_nm.map((x, i) => `${X(x).toFixed(1)},${Y(v.cuentas[i]).toFixed(1)}`).join(" ");
+  s += `<polyline points="${pts}" fill="none" stroke="#0f3d5c" stroke-width="1.2" stroke-linejoin="round"/>`;
+  s += `<line x1="${m.i}" x2="${W - m.d}" y1="${H - m.b}" y2="${H - m.b}" stroke="#8a94a0"/>`;
+  $("graf-vivo").innerHTML = s;
+}
+
+async function actualizar() {
+  try { pintar(await api("/api/estado")); } catch (e) { /* servidor caído: se reintenta */ }
+  vigilar();
+}
+
+function pintar(e) {
+  estado = e;
+  const conectado = !!e.equipo;
+  $("equipo-sin").classList.toggle("oculto", conectado && e.etapa !== "sin_equipo");
+  $("equipo-con").classList.toggle("oculto", !conectado);
+  if (conectado) {
+    const q = e.equipo;
+    $("equipo-datos").innerHTML = `
+      <dt>Serie</dt><dd>${esc(q.numero_serie)}${e.simulado ? " (simulado)" : ""}</dd>
+      <dt>Modelo</dt><dd>${esc(q.modelo || "—")}</dd>
+      <dt>Rango</dt><dd>${fmt(q.rango_nm[0], 1)} – ${fmt(q.rango_nm[1], 1)} nm · ${q.n_pixeles} píxeles</dd>
+      <dt>Coeficientes</dt><dd style="word-break:break-all">${q.coeficientes.map(c => exp(c)).join("<br>")}</dd>`;
+    const res = e.resolucion, med = res.medida;
+    $("equipo-resol").innerHTML = med
+      ? `<b>${fmt(med.fwhm_nm, 2)} nm</b> (FWHM mediana)<br><span class="nota">Medida con ${med.lineas} líneas de ${fmt(med.rango_nm[0], 0)} a ${fmt(med.rango_nm[1], 0)} nm · entre ${fmt(med.fwhm_min_nm, 2)} y ${fmt(med.fwhm_max_nm, 2)} nm según la zona · dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel</span>`
+      : `<b>Por medir</b><br><span class="nota">Se determina con el ancho de las líneas de la lámpara en la primera medición. Dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel; con este detector no puede ser mejor que ≈ ${fmt(res.limite_pixeles_nm, 2)} nm (la ranura y la fibra la empeoran).</span>`;
+    const hv = { calibrado: "Calibrado", fuera_de_tolerancia: "Fuera de tolerancia", no_concluyente: "No concluyente" };
+    $("historial").innerHTML = e.historial.length ? `<h3>Reportes anteriores de este equipo</h3>` + e.historial.map(h =>
+      `<a class="hist" href="/reportes/${encodeURIComponent(h.numero_serie)}/${encodeURIComponent(h.numero_reporte)}.html" target="_blank">
+        <span>${esc((h.fecha || "").replace("T", " ").slice(0, 16))}</span><span>${hv[h.veredicto] || "—"}${h.verificado ? " · verificado" : ""}</span>
+        <span>${h.resolucion_nm ? fmt(h.resolucion_nm, 2) + " nm" : ""}</span></a>`).join("") : "";
+    $("equipo-avisos").innerHTML = q.avisos.map(a => `<li>${esc(a)}</li>`).join("");
+    pintarFabrica(e);
+    if (document.activeElement !== $("c-factor")) $("c-factor").value = e.config.factor_tolerancia;
+    if (document.activeElement !== $("c-resol")) $("c-resol").value = e.config.resolucion_esperada_nm ?? "";
+    const cond = e.condiciones, campos = { "c-fibra": cond.fibra, "c-ranura": cond.ranura, "c-horas": cond.horas_lampara, "c-temp": cond.temperatura_ambiente_c, "c-resp": cond.responsable, "c-obs": cond.observaciones };
+    for (const [id, v] of Object.entries(campos)) if (document.activeElement !== $(id)) $(id).value = v ?? "";
+  }
+
+  // Medición
+  const medir = conectado && e.etapa !== "sin_equipo" && e.etapa !== "liberado";
+  $("sec-medir").classList.toggle("oculto", !medir && e.etapa !== "liberado");
+  $("titulo-medir").textContent = e.tipo === "verificacion" ? "Medición de verificación" : "Medición inicial";
+  $("mensaje").textContent = e.mensaje;
+  $("error").textContent = e.error || "";
+  $("error").classList.toggle("oculto", !e.error);
+
+  const pasos = { listo_lampara: 0, listo_oscuro: 1, resultado: 2 };
+  let actual = pasos[e.etapa];
+  if (e.etapa === "trabajando") actual = e.mensaje.includes("oscuro") ? 1 : 0;
+  ["p-lampara", "p-oscuro", "p-resultado"].forEach((id, i) => {
+    $(id).className = actual === undefined ? "" : i < actual ? "hecho" : i === actual ? "activo" : "";
+  });
+
+  const b = $("b-accion");
+  b.classList.remove("oculto");
+  b.disabled = false;
+  if (e.etapa === "trabajando") { b.innerHTML = `<span class="girando"></span>${esc(e.mensaje)}`; b.disabled = true; }
+  else if (e.etapa === "listo_lampara") { b.textContent = "Medir lámpara"; b.onclick = () => preguntarCorrecciones(e); }
+  else if (e.etapa === "listo_oscuro") { b.textContent = "Lámpara apagada: medir oscuro"; b.onclick = () => accion("/api/oscuro"); }
+  else b.classList.add("oculto");
+  $("grupos").textContent = e.grupos.length
+    ? "Parámetros por grupo de picos: " + e.grupos.map(g => `${fmt(g.tiempo_ms, 1)} ms × ${g.promedios}`).join(" · ")
+    : "";
+
+  if (e.adquisicion) pintarAdquisicion(e);
+
+  // Resultados
+  const ini = e.resultados.inicial, ver = e.resultados.verificacion;
+  $("sec-inicial").classList.toggle("oculto", !ini);
+  if (ini) pintarResultado("res-inicial", ini, "inicial");
+  const puedeVerificar = ini && ini.coeficientes_recomendados && (e.tipo === "verificacion" || e.etapa === "resultado" || e.etapa === "liberado");
+  $("sec-verif-pasos").classList.toggle("oculto", !puedeVerificar);
+  $("b-liberar").disabled = e.etapa === "liberado" || e.etapa === "trabajando";
+  $("b-releer").disabled = e.etapa === "trabajando";
+  $("sec-verif").classList.toggle("oculto", !ver);
+  if (ver) pintarResultado("res-verif", ver, "verificacion", e.coeficientes_cambiados);
+  $("sec-reiniciar").classList.toggle("oculto", !ini);
+  if (ini) {
+    const n = (e.lecturas || []).length;
+    const contenido = n > 1 ? `compara la primera lectura (antes) con la última (después), ${n} lecturas en total`
+                            : "incluye la medición inicial; al cambiar los coeficientes y medir de nuevo mostrará el antes y el después";
+    const guardado = e.reporte_pendiente
+      ? (e.ultimo_reporte ? "Hay cambios sin guardar: pulse «Guardar reporte»." : "Todavía no se ha guardado: solo se guarda con el botón.")
+      : `Guardado en ${e.ultimo_reporte}.`;
+    $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${contenido}. ${guardado}`;
+  }
+}
+
+// Parámetros de adquisición: se rellenan desde el servidor salvo mientras el usuario los edita.
+let adqEditando = false;
+function pintarAdquisicion(e) {
+  const a = e.adquisicion, c = a.config;
+  const manual = c.modo === "manual";
+  $("adq-resumen").textContent = (a.es_recomendada ? "recomendados" : "modificados")
+    + (manual ? ` · manual ${fmtG(c.tiempo_manual_ms)} ms × ${c.promedios_manual}` : " · automático");
+  $("a-correcciones").textContent = `Correcciones del equipo: oscuro eléctrico ${c.correccion_oscuro_electrico ? "activada" : "desactivada"}, `
+    + `no linealidad ${c.correccion_no_linealidad ? "activada" : "desactivada"}, boxcar ${c.boxcar || 0}.`;
+  if (a.tiempo_equipo_ms) $("a-equipo").textContent = `Este equipo admite tiempos de integración de ${fmtG(a.tiempo_equipo_ms[0])} a ${fmtG(a.tiempo_equipo_ms[1])} ms.`;
+  const bloqueado = e.etapa === "trabajando";
+  $("a-guardar").disabled = bloqueado; $("a-reco").disabled = bloqueado || a.es_recomendada;
+  if (adqEditando) return;
+  $("a-modo").value = c.modo;
+  const valores = { ...c, nivel_objetivo: Math.round(c.nivel_objetivo * 100), tiempo_max_ms: c.tiempo_max_us / 1000 };
+  for (const k of ["tiempo_manual_ms", "promedios_manual", "nivel_objetivo", "snr_objetivo", "promedios_max",
+                   "tiempo_max_grupo_s", "tiempo_max_ms", "factor_agrupacion", "snr_minimo"]) $("a-" + k).value = valores[k];
+  modoVisible();
+}
+function modoVisible() {
+  const manual = $("a-modo").value === "manual";
+  $("a-manual").classList.toggle("oculto", !manual);
+  $("a-auto").classList.toggle("oculto", manual);
+}
+document.querySelectorAll("#adq input, #adq select").forEach(el => el.addEventListener("input", () => { adqEditando = true; modoVisible(); }));
+async function guardarAdquisicion(cuerpo) {
+  try {
+    $("a-error").classList.add("oculto");
+    const e = await api("/api/adquisicion", cuerpo);
+    adqEditando = false; pintar(e);
+  } catch (err) { $("a-error").textContent = err.message; $("a-error").classList.remove("oculto"); }
+}
+$("a-guardar").onclick = () => {
+  const v = k => $("a-" + k).value;
+  guardarAdquisicion({ config: {
+    modo: v("modo"), tiempo_manual_ms: v("tiempo_manual_ms"), promedios_manual: v("promedios_manual"),
+    nivel_objetivo: v("nivel_objetivo") === "" ? "" : parseFloat(v("nivel_objetivo")) / 100,
+    snr_objetivo: v("snr_objetivo"), promedios_max: v("promedios_max"), tiempo_max_grupo_s: v("tiempo_max_grupo_s"),
+    tiempo_max_us: v("tiempo_max_ms") === "" ? "" : parseFloat(v("tiempo_max_ms")) * 1000,
+    factor_agrupacion: v("factor_agrupacion"), snr_minimo: v("snr_minimo") } });
+};
+$("a-reco").onclick = () => guardarAdquisicion({ recomendada: true });
+
+function pintarResultado(id, r, tipo, coefCambiados) {
+  const clave = tipo + (r.fecha || "") + r.veredicto;
+  if (graficados[id] === clave) return;  // no repintar (conserva el desplazamiento y las copias)
+  graficados[id] = clave;
+  let h = `<div class="veredicto ${r.veredicto}">${VEREDICTOS[r.veredicto] || r.veredicto}</div>`;
+  if (tipo === "verificacion" && coefCambiados === false)
+    h += `<div class="hallazgo advertencia">Los coeficientes del equipo no coinciden con los recomendados: revise que se hayan ingresado correctamente.</div>`;
+  h += (r.hallazgos || []).map(x => `<div class="hallazgo ${x.gravedad}">${esc(x.mensaje)}</div>`).join("");
+  if (r.lineas && r.lineas.length) {
+    h += `<div class="metricas">
+      <div><small>Resolución medida</small><b>${fmt(r.resolucion_medida_nm)} nm</b></div>
+      <div><small>Tolerancia</small><b>± ${fmt(r.tolerancia_nm)} nm</b></div>
+      <div><small>Error RMS actual</small><b>${fmt(r.rms_actual_nm, 4)} nm</b></div>
+      ${tipo === "inicial" ? `<div><small>RMS con coef. nuevos</small><b>${fmt(r.rms_nuevo_nm, 4)} nm</b></div>
+      <div><small>R² del ajuste nuevo</small><b>${r.r2 == null ? "—" : Number(r.r2).toFixed(8)}</b></div>` : ""}
+    </div>
+    <svg id="graf-${tipo}" viewBox="0 0 600 260" role="img" aria-label="Espectro medido con las líneas de referencia"></svg>
+    <h3>Desviación por línea</h3>
+    <div class="tabla"><table>
+      <tr><th>Línea (nm)</th><th>Medida</th><th>Desviación</th><th>Pasa</th>${tipo === "inicial" ? "<th>Con coef. nuevos</th>" : ""}<th></th></tr>
+      ${r.lineas.map(l => `<tr>
+        <td>${l.elemento} ${fmt(l.referencia_nm, 4)}</td><td>${fmt(l.medida_nm, 4)}</td><td>${fmtS(l.desviacion_nm, 4)}</td>
+        <td>${l.pasa == null ? "—" : l.pasa ? '<span class="si">sí</span>' : '<span class="no">NO</span>'}</td>
+        ${tipo === "inicial" ? `<td>${fmtS(l.desviacion_nueva_nm, 4)}</td>` : ""}
+        <td style="text-align:left">${ESTADOS[l.estado] || ""}</td></tr>`).join("")}
+    </table></div>`;
+  }
+  if (tipo === "inicial" && r.coeficientes_recomendados) {
+    const nombres = ["Intercepto (c0)", "1er coeficiente (c1)", "2do coeficiente (c2)", "3er coeficiente (c3)"];
+    h += `<h3>Coeficientes recomendados</h3>
+      ${nombres.map((n, i) => `<div class="coef-fila">
+        <div><small>${n}</small><b>${exp(r.coeficientes_recomendados[i])}</b><span>actual: ${exp(r.coeficientes_actuales[i])}</span></div>
+        <button class="chico secundario" data-copiar="${exp(r.coeficientes_recomendados[i])}">Copiar</button></div>`).join("")}
+      ${r.r2 != null ? `<p class="nota">R² del ajuste: ${Number(r.r2).toFixed(8)} · error estándar: ${fmt(r.error_estandar_nm, 4)} nm</p>` : ""}
+      <details style="margin-top:10px"><summary>Cómo grabarlos con OceanView 2.x</summary>
+        <ol class="nota" style="padding-left:18px;color:var(--texto)">
+          <li>Anote o guarde los coeficientes actuales como respaldo.</li>
+          <li>En la ventana del grupo de adquisición: <b>Add/Remove Controls</b> → marque <b>Wavelength Coefficients</b>.</li>
+          <li>Contraseña de fábrica que publica Ocean: <b>oceanfactory</b>.</li>
+          <li>En <b>Main Controls</b> escriba Intercept, 1st, 2nd y 3rd Coefficient con todos sus decimales → <b>Apply</b>.</li>
+          <li>Cierre OceanView, ábralo de nuevo y compruebe que cargó los coeficientes nuevos.</li>
+        </ol>
+        <p class="nota">Fuente: guía MNL-1015 de Ocean. Recalibre después de cambiar la ranura y, en equipos sin ranura, al cambiar o desatornillar la fibra.</p>
+      </details>`;
+  }
+  if (r.avisos && r.avisos.length) h += `<ul class="avisos">${r.avisos.map(a => `<li>${esc(a)}</li>`).join("")}</ul>`;
+  $(id).innerHTML = h;
+  $(id).querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => copiar(b));
+  if (r.lineas && r.lineas.length) dibujar(tipo, r);
+}
+
+function pintarFabrica(e) {
+  const f = e.coeficientes_fabrica, caja = $("fabrica");
+  if (!f) {
+    caja.innerHTML = e.aviso_fabrica ? `<div class="hallazgo advertencia">${esc(e.aviso_fabrica)}</div>` : "";
+    return;
+  }
+  const abierto = caja.querySelector("details")?.open;
+  const n = ["I (intercepto)", "C1", "C2", "C3"];
+  caja.innerHTML = `<details style="margin-top:10px"${abierto ? " open" : ""}>
+    <summary>Coeficientes de fábrica · ${f.iguales ? "iguales a los actuales" : "distintos de los actuales (hasta " + fmt(f.diferencia_max_nm, 3) + " nm)"}</summary>
+    <p class="nota">Primeros coeficientes registrados para este equipo (${esc(f.origen || "")}, ${esc((f.fecha || "").replace("T", " ").slice(0, 16))}). No se modifican nunca.</p>
+    <div>${f.coeficientes.map((c, i) => `<div class="coef-fila">
+      <div><small>${n[i]}</small><b>${exp(c)}</b></div>
+      <button class="chico secundario" data-copiar="${exp(c)}">Copiar</button></div>`).join("")}</div>
+    ${f.iguales ? "" : `<p class="nota"><b>Para volver a ellos:</b> pulse «Liberar equipo» (paso 4), abra OceanView, Add/Remove Controls › Wavelength Coefficients, contraseña <code>oceanfactory</code>, ingrese estos cuatro valores, Apply, cierre OceanView y pulse «Releer coeficientes». Luego mida de nuevo para confirmar.</p>`}
+  </details>`;
+  caja.querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => copiar(b));
+}
+
+async function copiar(boton) {
+  const texto = boton.dataset.copiar;
+  try { await navigator.clipboard.writeText(texto); }
+  catch { const t = document.createElement("textarea"); t.value = texto; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
+  boton.textContent = "Copiado"; setTimeout(() => (boton.textContent = "Copiar"), 1500);
+}
+
+async function dibujar(tipo, r) {
+  let d;
+  try { d = await api("/api/espectro/" + tipo); } catch { return; }
+  const svg = $("graf-" + tipo); if (!svg || !d.lambda_nm) return;
+  const W = 600, H = 260, m = { i: 36, d: 10, a: 12, b: 30 };
+  const x0 = d.lambda_nm[0], x1 = d.lambda_nm[d.lambda_nm.length - 1];
+  const X = v => m.i + (v - x0) / (x1 - x0) * (W - m.i - m.d);
+  const Y = v => H - m.b - Math.max(0, Math.min(1, v)) * (H - m.a - m.b);
+  let s = "";
+  const paso = Math.pow(10, Math.floor(Math.log10((x1 - x0) / 5)));
+  const inc = (x1 - x0) / paso > 10 ? paso * 2 : paso;
+  for (let v = Math.ceil(x0 / inc) * inc; v <= x1; v += inc)
+    s += `<line x1="${X(v)}" x2="${X(v)}" y1="${m.a}" y2="${H - m.b}" stroke="#eef1f4"/><text x="${X(v)}" y="${H - 10}" font-size="11" text-anchor="middle" fill="#5b6876">${Math.round(v)}</text>`;
+  s += `<text x="${W - m.d}" y="${H - 10}" font-size="11" text-anchor="end" fill="#5b6876">nm</text>`;
+  for (const l of r.lineas) {
+    const color = l.pasa == null ? "#8a94a0" : l.pasa ? "#1d7a46" : "#b3261e";
+    s += `<line x1="${X(l.referencia_nm)}" x2="${X(l.referencia_nm)}" y1="${m.a}" y2="${H - m.b}" stroke="${color}" stroke-dasharray="3 3" opacity=".8"><title>${l.elemento} ${l.referencia_nm} nm: ${fmtS(l.desviacion_nm, 4)} nm</title></line>`;
+  }
+  const pts = d.lambda_nm.map((v, i) => `${X(v).toFixed(1)},${Y(d.intensidad[i]).toFixed(1)}`).join(" ");
+  s += `<polyline points="${pts}" fill="none" stroke="#0f3d5c" stroke-width="1.2" stroke-linejoin="round"/>`;
+  s += `<line x1="${m.i}" x2="${W - m.d}" y1="${H - m.b}" y2="${H - m.b}" stroke="#8a94a0"/>`;
+  s += `<text x="12" y="${H / 2}" font-size="11" fill="#5b6876" transform="rotate(-90 12 ${H / 2})" text-anchor="middle">relativa</text>`;
+  svg.innerHTML = s;
+}
+
+$("b-conectar").onclick = () => accion("/api/conectar", { simulado: $("simulado").checked });
+$("b-config").onclick = () => accion("/api/configurar", {
+  factor_tolerancia: parseFloat($("c-factor").value) || null,
+  resolucion_esperada_nm: $("c-resol").value === "" ? 0 : parseFloat($("c-resol").value),
+  condiciones: { fibra: $("c-fibra").value, ranura: $("c-ranura").value,
+                 horas_lampara: $("c-horas").value, temperatura_ambiente_c: $("c-temp").value,
+                 responsable: $("c-resp").value, observaciones: $("c-obs").value },
+});
+$("b-liberar").onclick = () => accion("/api/liberar");
+$("b-releer").onclick = () => accion("/api/releer");
+$("b-reiniciar").onclick = () => { graficados = {}; accion("/api/reiniciar"); };
+// La ventana del reporte solo se abre con el botón «Guardar reporte…»; el reporte nunca se guarda solo.
+function pedirReporte(e, ini, ver) {
+  const r = ver || ini;
+  if (!r || e.etapa === "trabajando") return;
+  $("dlg-veredicto").innerHTML = `<div class="veredicto ${r.veredicto}">${VEREDICTOS[r.veredicto] || esc(r.veredicto)}</div>`;
+  const n = (e.lecturas || []).length;
+  $("dlg-texto").textContent = (n > 1
+    ? `Reporte ${e.numero_reporte || ""}: la sesión tiene ${n} lecturas. Elija cuáles incluir; el reporte compara coeficientes y resultados de la primera y la última elegidas.`
+    : `Reporte ${e.numero_reporte || ""}: incluye la medición inicial. Si cambia los coeficientes y mide de nuevo, mostrará el antes y el después.`)
+   ;
+  const sel = e.seleccion;
+  $("dlg-lecturas").innerHTML = (e.lecturas || []).map((l, i, todas) => {
+    const cambio = i > 0 && JSON.stringify(l.coeficientes) !== JSON.stringify(todas[i - 1].coeficientes);
+    const hora = (l.fecha || "").slice(11, 16);
+    return `<label class="check" style="margin:2px 0"><input type="checkbox" class="dlg-lectura" value="${l.n}" ${!sel || sel.includes(l.n) ? "checked" : ""}>
+      Lectura ${l.n} · ${esc(hora)} · ${esc((VEREDICTOS[l.veredicto] || l.veredicto || "").replace(/<[^>]*>/g, "").split(":")[0])}
+      · RMS ${fmt(l.rms_nm, 4)} nm${cambio ? " · coeficientes cambiados" : ""}</label>`;
+  }).join("");
+  $("dlg-lecturas-caja").classList.toggle("oculto", (e.lecturas || []).length < 2);
+  $("dlg-carpeta").value = e.carpeta_reportes || "";
+  $("dlg-recientes").innerHTML = (e.carpetas_recientes || []).map(c => `<option value="${esc(c)}">`).join("");
+  $("dlg-resp").value = e.condiciones.responsable || "";
+  $("dlg-obs").value = e.condiciones.observaciones || "";
+  $("dlg-error").classList.add("oculto");
+  $("dlg-reporte").classList.remove("oculto");
+}
+function lecturasElegidas() {
+  return [...document.querySelectorAll(".dlg-lectura:checked")].map(c => parseInt(c.value, 10));
+}
+$("dlg-previa").onclick = async ev => {
+  ev.preventDefault();
+  const ventana = window.open("about:blank", "_blank");
+  try {
+    if ((estado.lecturas || []).length > 1) pintar(await api("/api/lecturas_reporte", { lecturas: lecturasElegidas() }));
+    if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
+  } catch (err) {
+    if (ventana) ventana.close();
+    $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto");
+  }
+};
+$("dlg-cerrar").onclick = () => $("dlg-reporte").classList.add("oculto");
+$("dlg-ver").onclick = async () => {
+  const ventana = window.open("about:blank", "_blank");  // abrir ya, para que el navegador no la bloquee
+  try {
+    const cuerpo = { carpeta_reportes: $("dlg-carpeta").value,
+      condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } };
+    if ((estado.lecturas || []).length > 1) cuerpo.lecturas = lecturasElegidas();
+    pintar(await api("/api/guardar_reporte", cuerpo));
+    $("c-resp").value = $("dlg-resp").value; $("c-obs").value = $("dlg-obs").value;
+    if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
+    $("dlg-reporte").classList.add("oculto");
+  } catch (err) {
+    if (ventana) ventana.close();
+    $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto");
+  }
+};
+// Antes de cada medición se pregunta por las correcciones del equipo.
+const NOMBRES_CORR = { correccion_oscuro_electrico: "oscuro eléctrico", correccion_no_linealidad: "no linealidad", boxcar: "boxcar" };
+function preguntarCorrecciones(e) {
+  const c = e.adquisicion.config;
+  $("k-oscuro").checked = !!c.correccion_oscuro_electrico;
+  $("k-linealidad").checked = !!c.correccion_no_linealidad;
+  $("k-boxcar").value = c.boxcar || 0;
+  $("k-error").classList.add("oculto");
+  revisarCorrecciones();
+  $("dlg-antes").classList.remove("oculto");
+}
+function correccionesElegidas() {
+  return { correccion_oscuro_electrico: $("k-oscuro").checked, correccion_no_linealidad: $("k-linealidad").checked,
+           boxcar: $("k-boxcar").value === "" ? 0 : parseInt($("k-boxcar").value, 10) };
+}
+function revisarCorrecciones() {
+  // En una lectura posterior conviene repetir los ajustes de la primera, para comparar antes y después.
+  const previa = estado && estado.resultados.inicial && estado.resultados.inicial.adquisicion;
+  const aviso = $("k-aviso");
+  if (!previa || estado.tipo !== "verificacion") { aviso.classList.add("oculto"); return; }
+  const elegidas = correccionesElegidas();
+  const distintas = Object.keys(NOMBRES_CORR).filter(k => k in previa.config && previa.config[k] !== elegidas[k]);
+  aviso.textContent = distintas.length
+    ? `La primera lectura se hizo con otros ajustes de ${distintas.map(k => NOMBRES_CORR[k]).join(", ")}: para comparar antes y después, use los mismos.`
+    : "";
+  aviso.classList.toggle("oculto", !distintas.length);
+}
+["k-oscuro", "k-linealidad", "k-boxcar"].forEach(id => $(id).addEventListener("input", revisarCorrecciones));
+$("k-cancelar").onclick = () => $("dlg-antes").classList.add("oculto");
+$("k-reco").onclick = () => {
+  const r = estado.adquisicion.recomendada;
+  $("k-oscuro").checked = !!r.correccion_oscuro_electrico; $("k-linealidad").checked = !!r.correccion_no_linealidad;
+  $("k-boxcar").value = r.boxcar || 0; revisarCorrecciones();
+};
+$("k-medir").onclick = async () => {
+  try {
+    $("k-error").classList.add("oculto");
+    pintar(await api("/api/lampara", { config: correccionesElegidas() }));
+    $("dlg-antes").classList.add("oculto");
+    adqEditando = false;
+  } catch (err) { $("k-error").textContent = err.message; $("k-error").classList.remove("oculto"); }
+  vigilar();
+};
+
+$("b-reporte").onclick = () => { if (estado) pedirReporte(estado, estado.resultados.inicial, estado.resultados.verificacion); };
+actualizar().then(vivo);
+</script>
+</body>
+</html>
