@@ -42,3 +42,36 @@ jobs:
         with:
           name: Calcampo-${{ github.sha }}
           path: dist/Calcampo.exe
+
+  portable:
+    # Carpeta portátil (Python oficial incluido, sin instalar nada): la opción recomendada
+    # para computadores sin Python, porque no hay un .exe propio que el antivirus pueda borrar.
+    runs-on: windows-latest
+    steps:
+      - name: Obtener el código
+        shell: pwsh
+        env:
+          TOKEN: ${{ github.token }}
+        run: git clone --depth 1 --branch "$env:GITHUB_REF_NAME" "https://x-access-token:$env:TOKEN@github.com/$env:GITHUB_REPOSITORY.git" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Armar Calcampo_portable.zip
+        run: python herramientas/armar_portable.py --salida dist
+      - name: Probar la carpeta portátil (solo con su propio Python)
+        shell: pwsh
+        run: |
+          Expand-Archive dist\Calcampo_portable.zip -DestinationPath prueba
+          $py = Resolve-Path prueba\Calcampo\python\python.exe
+          & $py -E -s -c "import sys, numpy, scipy.optimize; assert sys.prefix.endswith('python'), sys.prefix; print(sys.version, numpy.__version__, scipy.__version__)"
+          $p = Start-Process $py -ArgumentList "-E","-s","-m","calcampo.web","--simulado","--puerto","8124" -WorkingDirectory prueba\Calcampo -PassThru
+          Start-Sleep -Seconds 10
+          Invoke-RestMethod -Method Post http://localhost:8124/api/conectar -Body '{"simulado": true}' -ContentType 'application/json' | Out-Null
+          Invoke-RestMethod -Method Post http://localhost:8124/api/lampara -Body '{}' -ContentType 'application/json' | Out-Null
+          for ($i = 0; $i -lt 60; $i++) { $e = Invoke-RestMethod http://localhost:8124/api/estado; if ($e.etapa -ne "trabajando") { break }; Start-Sleep 1 }
+          if ($e.etapa -ne "listo_oscuro") { throw "La medición simulada no terminó: $($e.etapa) $($e.error)" }
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Calcampo_portable-${{ github.sha }}
+          path: dist/Calcampo_portable.zip

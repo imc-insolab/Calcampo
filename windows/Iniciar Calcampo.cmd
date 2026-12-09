@@ -1,11 +1,12 @@
 @echo off
 rem Inicia Calcampo con el Python oficial (sin .exe propio) y abre el navegador.
-rem Usa el entorno .venv si lo creo instalar.ps1; si no, el Python del sistema.
 setlocal
 cd /d "%~dp0.."
 title Calcampo
 set "PY="
-if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
+rem Orden: Python portatil incluido (python\), entorno .venv de instalar.ps1, Python del sistema.
+if exist "python\python.exe" set "PY=python\python.exe -E -s"
+if not defined PY if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
 if not defined PY where python >nul 2>nul && set "PY=python"
 if not defined PY where py >nul 2>nul && set "PY=py -3"
 if not defined PY (
