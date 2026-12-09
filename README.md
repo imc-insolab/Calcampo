@@ -109,6 +109,11 @@ antivirus no lo bloquean como a un .exe nuevo, y siempre ejecuta una versión qu
   navegador; la ventana muestra las direcciones para el celular. Al cerrarla se detiene.
 - **Actualizar Calcampo** (→ `windows\Actualizar Calcampo.cmd`): `git pull` y pruebas.
 - Crear los accesos directos: `powershell -ExecutionPolicy Bypass -File windows\crear_accesos.ps1`.
+- **Computador sin Python (ni Git):** `Calcampo_portable.zip` trae el Python oficial de Windows
+  (paquete NuGet de python.org) con numpy y scipy. Se descomprime y se abre `Iniciar Calcampo.cmd`;
+  no instala nada ni necesita internet. Se arma con `python herramientas/armar_portable.py` desde
+  cualquier sistema, y GitHub Actions lo genera y lo prueba en cada cambio (artefacto
+  `Calcampo_portable-<commit>`).
 - Computador nuevo: `windows\instalar.ps1` instala Git y uv (que trae su propio Python), clona el
   repositorio, prepara `.venv` con las dependencias, corre las pruebas y crea los accesos directos.
   Hace falta el SDK OceanDirect de Ocean para usar el espectrómetro.
