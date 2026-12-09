@@ -78,6 +78,10 @@
   @keyframes p { 50% { opacity: .25; } }
   details summary { cursor: pointer; color: var(--primario); font-weight: 600; }
   .oculto { display: none !important; }
+  #dlg-reporte { position: fixed; inset: 0; background: rgba(15,30,45,.55); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px; }
+  #dlg-reporte .caja { background: var(--tarjeta); border-radius: 14px; padding: 16px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+  #dlg-reporte h3 { margin: 0 0 6px; font-size: 1.1rem; }
+  @media (min-width: 640px) { #dlg-reporte { align-items: center; } }
   .nota { font-size: .85rem; color: var(--suave); margin: 8px 0 0; }
 </style>
 </head>
@@ -168,6 +172,20 @@
     <button class="secundario" id="b-reiniciar">Empezar una verificación nueva</button>
   </section>
 </main>
+
+<div id="dlg-reporte" class="oculto" role="dialog" aria-modal="true" aria-labelledby="dlg-titulo">
+  <div class="caja">
+    <h3 id="dlg-titulo">Reporte de calibración</h3>
+    <div id="dlg-veredicto"></div>
+    <p class="nota" id="dlg-texto"></p>
+    <label>Responsable<input type="text" id="dlg-resp" maxlength="80"></label>
+    <label>Observaciones<textarea id="dlg-obs" rows="3" maxlength="1000"></textarea></label>
+    <p class="error oculto" id="dlg-error"></p>
+    <button id="dlg-ver">Guardar y ver reporte (imprimir o PDF)</button>
+    <div style="height:8px"></div>
+    <button class="secundario" id="dlg-cerrar">Ahora no</button>
+  </div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -319,6 +337,7 @@ function pintar(e) {
   $("sec-verif").classList.toggle("oculto", !ver);
   if (ver) pintarResultado("res-verif", ver, "verificacion", e.coeficientes_cambiados);
   $("sec-reiniciar").classList.toggle("oculto", !ini);
+  pedirReporte(e, ini, ver);
   if (ini) $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${ver ? "incluye la medición inicial y la de verificación" : "incluye la medición inicial; se completa al hacer la verificación"}. Se guarda automáticamente en el computador.`;
 }
 
@@ -416,6 +435,35 @@ $("b-config").onclick = () => accion("/api/configurar", {
 $("b-liberar").onclick = () => accion("/api/liberar");
 $("b-releer").onclick = () => accion("/api/releer");
 $("b-reiniciar").onclick = () => { graficados = {}; accion("/api/reiniciar"); };
+// Después de cada resultado (inicial y de verificación) se pide el reporte.
+function pedirReporte(e, ini, ver) {
+  const r = ver || ini;
+  if (!r || e.etapa === "trabajando") return;
+  const clave = "reporte:" + (e.numero_reporte || "") + ":" + (ver ? "v" : "i") + ":" + (r.fecha || "");
+  if (sessionStorage.getItem(clave)) return;
+  sessionStorage.setItem(clave, "1");
+  $("dlg-veredicto").innerHTML = `<div class="veredicto ${r.veredicto}">${VEREDICTOS[r.veredicto] || esc(r.veredicto)}</div>`;
+  $("dlg-texto").textContent = ver
+    ? `Terminó la medición de verificación. El reporte ${e.numero_reporte || ""} incluye la medición inicial y la de verificación.`
+    : `Terminó la medición inicial. El reporte ${e.numero_reporte || ""} se completa con la verificación después de cambiar los coeficientes.`;
+  $("dlg-resp").value = e.condiciones.responsable || "";
+  $("dlg-obs").value = e.condiciones.observaciones || "";
+  $("dlg-error").classList.add("oculto");
+  $("dlg-reporte").classList.remove("oculto");
+}
+$("dlg-cerrar").onclick = () => $("dlg-reporte").classList.add("oculto");
+$("dlg-ver").onclick = async () => {
+  const ventana = window.open("about:blank", "_blank");  // abrir ya, para que el navegador no la bloquee
+  try {
+    pintar(await api("/api/configurar", { condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } }));
+    $("c-resp").value = $("dlg-resp").value; $("c-obs").value = $("dlg-obs").value;
+    if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
+    $("dlg-reporte").classList.add("oculto");
+  } catch (err) {
+    if (ventana) ventana.close();
+    $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto");
+  }
+};
 actualizar().then(vivo);
 </script>
 </body>

@@ -140,6 +140,10 @@ def test_reporte(servidor, tmp_path):
     assert "Reporte de verificación de calibración" in html and "Técnico de prueba" in html and "<svg" in html
     guardado = tmp_path / "SIM0001" / f"{numero}.html"
     assert guardado.is_file()
+    # Lo que se escribe al pedir el reporte después del resultado queda en el archivo guardado
+    llamar(base, "/api/configurar", {"condiciones": {"responsable": "Otra persona", "observaciones": "Sin novedad"}})
+    texto = guardado.read_text(encoding="utf-8")
+    assert "Otra persona" in texto and "Sin novedad" in texto
     # Verificación: mismo número de reporte, ahora con las dos mediciones
     llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
     llamar(base, "/api/lampara", {}); esperar(base)

@@ -263,6 +263,8 @@ class Sesion:
             if resolucion_esperada_nm is not None:
                 valor = float(resolucion_esperada_nm)
                 self.config.resolucion_esperada_nm = valor if valor > 0 else None
+        if condiciones and self.resultados and self.etapa != TRABAJANDO:
+            self.guardar_reporte()  # el archivo guardado refleja el responsable y las observaciones
 
     def conectar(self, simulado: bool = False, numero_serie: str | None = None, **opciones_simulador):
         with self._candado:
