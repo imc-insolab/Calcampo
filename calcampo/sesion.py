@@ -100,6 +100,10 @@ class Sesion:
         self.plan = None
         self.medicion = None
         self.resultados: dict[str, dict] = {}
+        # Todas las lecturas de la sesión, en orden: la primera es el "antes" y la última el "después"
+        # (cada cambio de coeficientes seguido de una lectura nueva agrega una).
+        self.lecturas: list[dict] = []
+        self.reporte_pendiente = False  # hay cambios que no se han guardado en el reporte
         self.espectros: dict[str, dict] = {}
         self.config = Configuracion()
         self.config_medicion = ConfigMedicion()
@@ -185,6 +189,8 @@ class Sesion:
             "carpeta_reportes": str(self.carpeta_reportes),
             "carpetas_recientes": self.carpetas_recientes,
             "ultimo_reporte": None if self.ultimo_reporte is None else str(self.ultimo_reporte),
+            "reporte_pendiente": self.reporte_pendiente,
+            "lecturas": [self._resumen_lectura(l) for l in self.lecturas],
             "historial": [] if info is None else reporte.historial(self.carpeta_reportes, info.numero_serie)[:5],
         }
 
@@ -202,6 +208,7 @@ class Sesion:
             "factor_tolerancia": self.config.factor_tolerancia,
             "resultados": self.resultados,
             "espectros": self.espectros,
+            "lecturas": self.lecturas,
             "simulado": self.simulado,
         }
 
@@ -215,6 +222,7 @@ class Sesion:
             return None
         try:
             self.ultimo_reporte = reporte.guardar(datos, self.carpeta_reportes)
+            self.reporte_pendiente = False
             return self.ultimo_reporte
         except OSError as e:
             self.error = f"No se pudo guardar el reporte: {e}"
@@ -257,17 +265,25 @@ class Sesion:
                     ensure_ascii=False, indent=1), encoding="utf-8")
             except OSError:
                 pass  # no impide guardar el reporte; solo no se recordará
-        anterior = self.ultimo_reporte
-        if self.resultados and self.etapa != TRABAJANDO:
-            nuevo = self.guardar_reporte()
-            # el reporte de esta sesión se mueve: no queda una copia en la carpeta anterior
-            if nuevo is not None and anterior is not None and anterior.resolve() != nuevo.resolve():
-                for viejo in (anterior, anterior.with_suffix(".json")):
-                    try:
-                        viejo.unlink()
-                    except OSError:
-                        pass
-        return carpeta
+        return carpeta  # el reporte solo se guarda cuando el usuario lo pide (guardar_reporte_pedido)
+
+    def guardar_reporte_pedido(self) -> Path:
+        """Guarda el reporte porque el usuario lo pidió con el botón (nunca se guarda solo)."""
+        with self._candado:
+            self._exigir_libre()
+            if not self.resultados:
+                raise RuntimeError("Todavía no hay mediciones para el reporte")
+            self.error = None
+            ruta = self.guardar_reporte()
+            if ruta is None:
+                raise RuntimeError(self.error or "No se pudo guardar el reporte")
+            return ruta
+
+    @staticmethod
+    def _resumen_lectura(l: dict) -> dict:
+        r = l["resultado"]
+        return {"n": l["n"], "tipo": l["tipo"], "fecha": r.get("fecha"), "veredicto": r.get("veredicto"),
+                "rms_nm": r.get("rms_actual_nm"), "coeficientes": l["coeficientes_equipo"]}
 
     # -- parámetros de adquisición ----------------------------------------
     def _adquisicion(self, info) -> dict:
@@ -354,8 +370,8 @@ class Sesion:
             if resolucion_esperada_nm is not None:
                 valor = float(resolucion_esperada_nm)
                 self.config.resolucion_esperada_nm = valor if valor > 0 else None
-        if condiciones and self.resultados and self.etapa != TRABAJANDO:
-            self.guardar_reporte()  # el archivo guardado refleja el responsable y las observaciones
+        if condiciones and self.resultados:
+            self.reporte_pendiente = True
 
     def conectar(self, simulado: bool = False, numero_serie: str | None = None, **opciones_simulador):
         with self._candado:
@@ -428,6 +444,9 @@ class Sesion:
             self._exigir_libre()
             self.tipo = INICIAL
             self.numero_reporte = None
+            self.ultimo_reporte = None
+            self.reporte_pendiente = False
+            self.lecturas.clear()
             self.resultados.clear()
             self.espectros.clear()
             self.plan = None
@@ -517,12 +536,14 @@ class Sesion:
         datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())
         self.resultados[self.tipo] = datos
         self.espectros[self.tipo] = self._espectro_para_grafico(medicion)
+        self.lecturas.append({"n": len(self.lecturas) + 1, "tipo": self.tipo, "resultado": datos,
+                              "coeficientes_equipo": [float(c) for c in self.equipo.info.coeficientes[:4]],
+                              "espectro": self.espectros[self.tipo]})
         self.medicion = medicion
         if self.numero_reporte is None:
             self.numero_reporte = reporte.numero_nuevo(self.equipo.info.numero_serie)
-        # Se guarda antes de anunciar el resultado: quien vea la etapa RESULTADO encuentra el archivo al día.
-        self.guardar_reporte()
-        self.mensaje = "Medición terminada. El reporte quedó guardado."
+        self.reporte_pendiente = True  # se guarda solo con el botón
+        self.mensaje = "Medición terminada. Guarde el reporte con el botón cuando quiera."
         self.etapa = RESULTADO
 
     def _espectro_para_grafico(self, medicion) -> dict:

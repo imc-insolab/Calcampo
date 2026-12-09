@@ -196,7 +196,8 @@
   <section id="sec-reiniciar" class="oculto">
     <h2>Reporte de calibración</h2>
     <p class="nota" id="reporte-info" style="margin:0 0 10px"></p>
-    <a class="boton" href="/reporte" target="_blank" id="b-reporte">Ver reporte (imprimir o guardar PDF)</a>
+    <button id="b-reporte">Guardar reporte…</button>
+    <p class="nota" style="margin:8px 0 0"><a href="/reporte" target="_blank">Vista previa sin guardar</a></p>
     <div style="height:10px"></div>
     <button class="secundario" id="b-reiniciar">Empezar una verificación nueva</button>
   </section>
@@ -374,7 +375,15 @@ function pintar(e) {
   if (ver) pintarResultado("res-verif", ver, "verificacion", e.coeficientes_cambiados);
   $("sec-reiniciar").classList.toggle("oculto", !ini);
   pedirReporte(e, ini, ver);
-  if (ini) $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${ver ? "incluye la medición inicial y la de verificación" : "incluye la medición inicial; se completa al hacer la verificación"}. Guardado en ${e.ultimo_reporte || e.carpeta_reportes}.`;
+  if (ini) {
+    const n = (e.lecturas || []).length;
+    const contenido = n > 1 ? `compara la primera lectura (antes) con la última (después), ${n} lecturas en total`
+                            : "incluye la medición inicial; al cambiar los coeficientes y medir de nuevo mostrará el antes y el después";
+    const guardado = e.reporte_pendiente
+      ? (e.ultimo_reporte ? "Hay cambios sin guardar: pulse «Guardar reporte»." : "Todavía no se ha guardado: solo se guarda con el botón.")
+      : `Guardado en ${e.ultimo_reporte}.`;
+    $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${contenido}. ${guardado}`;
+  }
 }
 
 // Parámetros de adquisición: se rellenan desde el servidor salvo mientras el usuario los edita.
@@ -512,17 +521,19 @@ $("b-config").onclick = () => accion("/api/configurar", {
 $("b-liberar").onclick = () => accion("/api/liberar");
 $("b-releer").onclick = () => accion("/api/releer");
 $("b-reiniciar").onclick = () => { graficados = {}; accion("/api/reiniciar"); };
-// Después de cada resultado (inicial y de verificación) se pide el reporte.
-function pedirReporte(e, ini, ver) {
+// Después de cada lectura se ofrece guardar el reporte; nunca se guarda solo, solo con el botón.
+function pedirReporte(e, ini, ver, forzar = false) {
   const r = ver || ini;
   if (!r || e.etapa === "trabajando") return;
-  const clave = "reporte:" + (e.numero_reporte || "") + ":" + (ver ? "v" : "i") + ":" + (r.fecha || "");
-  if (sessionStorage.getItem(clave)) return;
+  const clave = "reporte:" + (e.numero_reporte || "") + ":" + (e.lecturas || []).length + ":" + (r.fecha || "");
+  if (!forzar && sessionStorage.getItem(clave)) return;
   sessionStorage.setItem(clave, "1");
   $("dlg-veredicto").innerHTML = `<div class="veredicto ${r.veredicto}">${VEREDICTOS[r.veredicto] || esc(r.veredicto)}</div>`;
-  $("dlg-texto").textContent = ver
-    ? `Terminó la medición de verificación. El reporte ${e.numero_reporte || ""} incluye la medición inicial y la de verificación.`
-    : `Terminó la medición inicial. El reporte ${e.numero_reporte || ""} se completa con la verificación después de cambiar los coeficientes.`;
+  const n = (e.lecturas || []).length;
+  $("dlg-texto").textContent = (n > 1
+    ? `Lectura ${n} terminada. El reporte ${e.numero_reporte || ""} muestra los coeficientes y los resultados antes (lectura 1) y después (lectura ${n}).`
+    : `Medición inicial terminada. Si cambia los coeficientes y mide de nuevo, el reporte ${e.numero_reporte || ""} mostrará el antes y el después.`)
+    + " El reporte solo se guarda si pulsa el botón.";
   $("dlg-carpeta").value = e.carpeta_reportes || "";
   $("dlg-recientes").innerHTML = (e.carpetas_recientes || []).map(c => `<option value="${esc(c)}">`).join("");
   $("dlg-resp").value = e.condiciones.responsable || "";
@@ -534,7 +545,7 @@ $("dlg-cerrar").onclick = () => $("dlg-reporte").classList.add("oculto");
 $("dlg-ver").onclick = async () => {
   const ventana = window.open("about:blank", "_blank");  // abrir ya, para que el navegador no la bloquee
   try {
-    pintar(await api("/api/configurar", { carpeta_reportes: $("dlg-carpeta").value,
+    pintar(await api("/api/guardar_reporte", { carpeta_reportes: $("dlg-carpeta").value,
       condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } }));
     $("c-resp").value = $("dlg-resp").value; $("c-obs").value = $("dlg-obs").value;
     if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
@@ -544,6 +555,7 @@ $("dlg-ver").onclick = async () => {
     $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto");
   }
 };
+$("b-reporte").onclick = () => { if (estado) pedirReporte(estado, estado.resultados.inicial, estado.resultados.verificacion, true); };
 actualizar().then(vivo);
 </script>
 </body>

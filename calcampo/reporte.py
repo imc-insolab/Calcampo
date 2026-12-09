@@ -177,10 +177,91 @@ def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool
     return "".join(partes)
 
 
+def _titulo_lectura(l: dict, lecturas: list[dict]) -> str:
+    if len(lecturas) == 1:
+        return "Medición inicial"
+    if l is lecturas[0]:
+        return "Lectura 1: antes del cambio de coeficientes"
+    if l is lecturas[-1]:
+        return f"Lectura {l['n']}: después del cambio de coeficientes"
+    return f"Lectura {l['n']}: intermedia"
+
+
+def _lecturas(datos: dict) -> list[dict]:
+    """Lecturas de la sesión en orden (reportes antiguos: inicial y verificación)."""
+    if datos.get("lecturas"):
+        return datos["lecturas"]
+    salida = []
+    for tipo in ("inicial", "verificacion"):
+        r = datos["resultados"].get(tipo)
+        if r:
+            salida.append({"n": len(salida) + 1, "tipo": tipo, "resultado": r,
+                           "coeficientes_equipo": r.get("coeficientes_actuales"),
+                           "espectro": (datos.get("espectros") or {}).get(tipo)})
+    return salida
+
+
+def _mismos(a, b) -> bool:
+    return a is not None and b is not None and all(abs(p - q) <= 1e-12 * max(abs(p), 1e-30) for p, q in zip(a, b))
+
+
+def _antes_y_despues(lecturas: list[dict]) -> str:
+    """Comparación de coeficientes y resultados entre la primera lectura (antes) y la última (después)."""
+    if len(lecturas) < 2:
+        return ""
+    antes, despues = lecturas[0], lecturas[-1]
+    ra, rd = antes["resultado"], despues["resultado"]
+    cols = lecturas if len(lecturas) <= 4 else [antes, *lecturas[-3:-1], despues]
+    def rotulo(l):
+        return "Antes" if l is antes else ("Después" if l is despues else f"Lectura {l['n']}")
+    cab = "<tr><th></th>" + "".join(f"<th>{rotulo(l)}<br><small>lectura {l['n']}</small></th>" for l in cols) + "</tr>"
+    filas = ["<tr><td>Fecha</td>" + "".join(f"<td>{e((l['resultado'].get('fecha') or '').replace('T', ' '))}</td>" for l in cols) + "</tr>"]
+    for i, nombre in enumerate(NOMBRES_COEF):
+        filas.append(f"<tr><td>{nombre} en el equipo</td>" + "".join(
+            f"<td>{x((l.get('coeficientes_equipo') or [None] * 4)[i])}</td>" for l in cols) + "</tr>")
+    def pasan(r):
+        ev = [l for l in r.get("lineas", []) if l["pasa"] is not None]
+        return f"{sum(1 for l in ev if l['pasa'])} de {len(ev)}" if ev else "—"
+    def maxima(r):
+        d = [abs(l["desviacion_nm"]) for l in r.get("lineas", []) if l.get("desviacion_nm") is not None]
+        return n(max(d), 4) if d else "—"
+    for nombre, f in (("Veredicto", lambda r: VEREDICTOS.get(r["veredicto"], (r["veredicto"],))[0]),
+                      ("Error RMS (nm)", lambda r: n(r.get("rms_actual_nm"), 4)),
+                      ("Desviación máxima (nm)", maxima),
+                      ("Líneas dentro de tolerancia", pasan),
+                      ("Tolerancia (nm)", lambda r: "± " + n(r.get("tolerancia_nm")))):
+        filas.append(f"<tr><td>{nombre}</td>" + "".join(f"<td>{e(f(l['resultado']))}</td>" for l in cols) + "</tr>")
+    partes = ["<section><h2>Antes y después del cambio de coeficientes</h2>"]
+    if _mismos(antes.get("coeficientes_equipo"), despues.get("coeficientes_equipo")):
+        partes.append('<p class="peq mal"><b>Atención:</b> el equipo tiene los mismos coeficientes en la primera y '
+                      "en la última lectura: no se registró ningún cambio.</p>")
+    elif len(lecturas) > len(cols):
+        partes.append(f'<p class="peq">Se hicieron {len(lecturas)} lecturas; se muestran la primera, las dos anteriores '
+                      "a la última y la última. Todas están más abajo.</p>")
+    partes.append(f'<div class="junto"><table class="datos">{cab}{"".join(filas)}</table></div>')
+    # Desviación por línea, antes y después
+    despues_por_ref = {round(l["referencia_nm"], 4): l for l in rd.get("lineas", [])}
+    filas = []
+    for la in ra.get("lineas", []):
+        ld = despues_por_ref.get(round(la["referencia_nm"], 4))
+        def pasa(l):
+            return "—" if not l or l["pasa"] is None else ('<b class="ok">Sí</b>' if l["pasa"] else '<b class="mal">No</b>')
+        filas.append(f"<tr><td>{e(la['elemento'])}</td><td>{n(la['referencia_nm'], 4)}</td>"
+                     f"<td>{n(la['desviacion_nm'], 4, True)}</td><td>{pasa(la)}</td>"
+                     f"<td>{n(ld['desviacion_nm'], 4, True) if ld else '—'}</td><td>{pasa(ld)}</td></tr>")
+    if filas:
+        partes.append('<h3>Desviación por línea</h3><table class="datos"><tr><th>Elem.</th><th>λ referencia NIST (nm)</th>'
+                      "<th>Desviación antes (nm)</th><th>Pasa antes</th><th>Desviación después (nm)</th><th>Pasa después</th></tr>"
+                      + "".join(filas) + "</table>")
+    partes.append("</section>")
+    return "".join(partes)
+
+
 def generar_html(datos: dict) -> str:
     eq = datos["equipo"]
-    ini = datos["resultados"].get("inicial")
-    ver = datos["resultados"].get("verificacion")
+    lecturas = _lecturas(datos)
+    ini = lecturas[0]["resultado"] if lecturas else datos["resultados"].get("inicial")
+    ver = lecturas[-1]["resultado"] if len(lecturas) > 1 else None
     cond = datos.get("condiciones", {})
     resol = (datos.get("resolucion") or {}).get("medida")
     final = ver or ini
@@ -189,8 +270,10 @@ def generar_html(datos: dict) -> str:
 
     coef = ""
     if ini:
-        recomendados = ini.get("coeficientes_recomendados")
-        en_equipo = (ver or {}).get("coeficientes_actuales")
+        # Recomendados: los de la lectura anterior a la última (los que se debieron ingresar)
+        previa = lecturas[-2]["resultado"] if len(lecturas) > 1 else ini
+        recomendados = previa.get("coeficientes_recomendados") or ini.get("coeficientes_recomendados")
+        en_equipo = lecturas[-1].get("coeficientes_equipo") if len(lecturas) > 1 else None
         filas = "".join(
             f"<tr><td>{NOMBRES_COEF[i]}</td><td>{x(ini['coeficientes_actuales'][i])}</td>"
             f"<td>{x(recomendados[i]) if recomendados else '—'}</td>"
@@ -199,12 +282,16 @@ def generar_html(datos: dict) -> str:
             for i in range(4)
         )
         coef = ("<h2>Coeficientes de calibración</h2><p class=\"peq\">λ(p) = I + C1·p + C2·p² + C3·p³, con p el píxel desde 0.</p>"
-                '<table class="datos"><tr><th>Coeficiente</th><th>Antes</th><th>Recomendado</th>'
-                + ("<th>En el equipo al verificar</th>" if en_equipo else "") + f"</tr>{filas}</table>")
-        if ini.get("r2") is not None:
-            coef += (f'<p class="peq">Ajuste con los coeficientes recomendados: R² = {ini["r2"]:.8f}; '
-                     f'error estándar = {n(ini.get("error_estandar_nm"), 4)} nm; '
-                     f'RMS = {n(ini.get("rms_nuevo_nm"), 4)} nm.</p>')
+                '<table class="datos"><tr><th>Coeficiente</th><th>Antes (en el equipo)</th><th>Recomendado</th>'
+                + ("<th>Después (en el equipo)</th>" if en_equipo else "") + f"</tr>{filas}</table>")
+        if previa.get("r2") is not None:
+            coef += (f'<p class="peq">Ajuste con los coeficientes recomendados: R² = {previa["r2"]:.8f}; '
+                     f'error estándar = {n(previa.get("error_estandar_nm"), 4)} nm; '
+                     f'RMS = {n(previa.get("rms_nuevo_nm"), 4)} nm.</p>')
+        if ver and ver.get("coeficientes_recomendados") and ver.get("veredicto") != "calibrado":
+            coef += ("<p class=\"peq\">Según la última lectura, todavía se recomienda corregir: "
+                     + ", ".join(f"{NOMBRES_COEF[i].split(' (')[0]} = {x(c)}" for i, c in enumerate(ver["coeficientes_recomendados"]))
+                     + ".</p>")
 
     resol_txt = (f"{n(resol['fwhm_nm'], 2)} nm (FWHM mediana de {resol['lineas']} líneas; "
                  f"{n(resol['fwhm_min_nm'], 2)} a {n(resol['fwhm_max_nm'], 2)} nm según la zona)"
@@ -256,7 +343,7 @@ def generar_html(datos: dict) -> str:
 {'<div class="veredicto nc"><b>EQUIPO SIMULADO</b> · Reporte de práctica, sin valor de calibración.</div>' if datos.get("simulado") else ""}
 <section class="junto"><h2>Resultado</h2>
 <div class="veredicto {clase} grande"><b>{rotulo}</b> · {e(frase)}</div>
-<p class="peq">{"Resultado de la medición de verificación, después de ingresar los coeficientes recomendados." if ver else "Resultado de la medición inicial."}</p></section>
+<p class="peq">{"Resultado de la última lectura, después del cambio de coeficientes." if ver else "Resultado de la medición inicial (todavía sin cambio de coeficientes)."}</p></section>
 
 <section class="junto"><h2>Equipo y condiciones</h2><table class="equipo">{tabla_eq}</table></section>
 
@@ -267,9 +354,9 @@ El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó
 (prioridad a las líneas prominentes de Hg-Ar que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
 Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).</p></section>
 
-{f"<section>{_bloque_resultado('Medición inicial', ini, datos['espectros'].get('inicial'), True)}</section>" if ini else ""}
+{_antes_y_despues(lecturas)}
 {f'<section class="junto">{coef}</section>' if coef else ""}
-{f"<section>{_bloque_resultado('Medición de verificación (después del cambio de coeficientes)', ver, datos['espectros'].get('verificacion'), False)}</section>" if ver else ""}
+{"".join(f"<section>{_bloque_resultado(_titulo_lectura(l, lecturas), l['resultado'], l.get('espectro'), l is lecturas[0])}</section>" for l in lecturas)}
 {f'<section><h2>Observaciones del responsable</h2><p>{e(cond.get("observaciones"))}</p></section>' if cond.get("observaciones") else ""}
 
 <div class="junto"><div class="firmas"><div>Realizado por: {e(cond.get("responsable") or "")}</div><div>Revisado por:</div><div>Fecha:</div></div>
@@ -299,13 +386,14 @@ def historial(carpeta: Path, serie: str | None = None) -> list[dict]:
             continue
         if serie and d["equipo"]["numero_serie"] != serie:
             continue
-        final = d["resultados"].get("verificacion") or d["resultados"].get("inicial") or {}
+        final = ((d.get("lecturas") or [{}])[-1].get("resultado")
+                 or d["resultados"].get("verificacion") or d["resultados"].get("inicial") or {})
         resol = (d.get("resolucion") or {}).get("medida") or {}
         salida.append({
             "numero_reporte": d["numero_reporte"], "fecha": d.get("fecha_reporte"),
             "numero_serie": d["equipo"]["numero_serie"], "veredicto": final.get("veredicto"),
             "resolucion_nm": resol.get("fwhm_nm"), "rms_nm": final.get("rms_actual_nm"),
-            "verificado": "verificacion" in d["resultados"],
+            "verificado": len(d.get("lecturas") or []) > 1 or "verificacion" in d["resultados"],
         })
     return sorted(salida, key=lambda h: h["fecha"] or "", reverse=True)
 

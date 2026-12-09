@@ -137,25 +137,52 @@ def test_reporte(servidor, tmp_path):
     llamar(base, "/api/lampara", {}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
     numero = e["numero_reporte"]
-    html = urllib.request.urlopen(base + "/reporte").read().decode()
+    # No se guarda solo: solo con el botón
+    assert e["reporte_pendiente"] and e["ultimo_reporte"] is None and not list(tmp_path.rglob("*.html"))
+    html = urllib.request.urlopen(base + "/reporte").read().decode()  # la vista previa tampoco guarda
     assert "Reporte de verificación de calibración" in html and "Técnico de prueba" in html and "<svg" in html
+    assert not list(tmp_path.rglob("*.html"))
+    e = llamar(base, "/api/guardar_reporte", {"condiciones": {"responsable": "Otra persona", "observaciones": "Sin novedad"}})
     guardado = tmp_path / "SIM0001" / f"{numero}.html"
-    assert guardado.is_file()
-    # Lo que se escribe al pedir el reporte después del resultado queda en el archivo guardado
-    llamar(base, "/api/configurar", {"condiciones": {"responsable": "Otra persona", "observaciones": "Sin novedad"}})
+    assert not e["reporte_pendiente"] and Path(e["ultimo_reporte"]) == guardado.resolve()
     texto = guardado.read_text(encoding="utf-8")
     assert "Otra persona" in texto and "Sin novedad" in texto
-    # Verificación: mismo número de reporte, ahora con las dos mediciones
+    # Cambio de coeficientes y lectura nueva: el reporte guardado no cambia hasta pulsar el botón
     llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
     llamar(base, "/api/lampara", {}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
-    assert e["numero_reporte"] == numero
+    assert e["numero_reporte"] == numero and e["reporte_pendiente"] and len(e["lecturas"]) == 2
+    assert "Antes y después" not in guardado.read_text(encoding="utf-8")
+    e = llamar(base, "/api/guardar_reporte", {})
     html = guardado.read_text(encoding="utf-8")
-    assert "Medición de verificación" in html and "En el equipo al verificar" in html
+    assert "Antes y después del cambio de coeficientes" in html and "Desviación después (nm)" in html
+    assert "Después (en el equipo)" in html and "Lectura 2: después del cambio de coeficientes" in html
     assert e["historial"][0]["numero_reporte"] == numero and e["historial"][0]["verificado"]
     assert urllib.request.urlopen(f"{base}/reportes/SIM0001/{numero}.html").status == 200
     with pytest.raises(urllib.error.HTTPError):
         urllib.request.urlopen(f"{base}/reportes/..%2F..%2Fetc/passwd.html")
+
+
+def test_reporte_antes_y_despues_con_varias_lecturas(servidor, tmp_path):
+    base, sesion = servidor
+    sesion.carpeta_reportes = tmp_path
+    llamar(base, "/api/conectar", {"simulado": True})
+    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/oscuro", {}); e = esperar(base)
+    antes = e["resultados"]["inicial"]
+    for _ in range(2):  # dos cambios de coeficientes con lectura nueva
+        llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
+        llamar(base, "/api/lampara", {}); esperar(base)
+        llamar(base, "/api/oscuro", {}); e = esperar(base)
+    assert [l["n"] for l in e["lecturas"]] == [1, 2, 3]
+    assert e["lecturas"][0]["coeficientes"] != e["lecturas"][-1]["coeficientes"]
+    html = urllib.request.urlopen(base + "/reporte").read().decode()
+    # Antes = lectura 1 con sus coeficientes y resultados; después = lectura 3
+    assert "Lectura 1: antes del cambio de coeficientes" in html and "Lectura 3: después del cambio de coeficientes" in html
+    assert "Lectura 2: intermedia" in html
+    assert f"{antes['coeficientes_actuales'][0]:.10e}" in html
+    assert f"{e['lecturas'][-1]['coeficientes'][0]:.10e}" in html
+    assert not list(tmp_path.rglob("*.html"))  # nada se guardó solo
 
 
 def test_carpeta_del_reporte(servidor, tmp_path):
@@ -164,20 +191,17 @@ def test_carpeta_del_reporte(servidor, tmp_path):
     llamar(base, "/api/conectar", {"simulado": True})
     llamar(base, "/api/lampara", {}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
-    viejo = Path(e["ultimo_reporte"])
-    assert viejo.is_file()
     nueva = tmp_path / "Clientes" / "Planta 1"
-    e = llamar(base, "/api/configurar", {"carpeta_reportes": str(nueva), "condiciones": {"responsable": "Ana"}})
+    e = llamar(base, "/api/guardar_reporte", {"carpeta_reportes": str(nueva), "condiciones": {"responsable": "Ana"}})
     assert e["carpeta_reportes"] == str(nueva.resolve()) and nueva.is_dir()
     archivo = nueva / "SIM0001" / f"{e['numero_reporte']}.html"
     assert Path(e["ultimo_reporte"]) == archivo.resolve() and "Ana" in archivo.read_text(encoding="utf-8")
-    assert not viejo.exists()  # se movió, no se duplicó
     assert e["historial"] and e["historial"][0]["numero_reporte"] == e["numero_reporte"]
     # Se recuerda para la próxima vez que se abra la app
     assert Sesion(None, archivo_ajustes=tmp_path / "ajustes.json").carpeta_reportes == nueva.resolve()
     # Una carpeta inválida se rechaza con un mensaje
     with pytest.raises(urllib.error.HTTPError):
-        llamar(base, "/api/configurar", {"carpeta_reportes": str(archivo / "no_es_carpeta")})
+        llamar(base, "/api/guardar_reporte", {"carpeta_reportes": str(archivo / "no_es_carpeta")})
     with pytest.raises(urllib.error.HTTPError):
         llamar(base, "/api/configurar", {"carpeta_reportes": "  "})
 
