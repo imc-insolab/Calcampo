@@ -4,3 +4,5 @@ __pycache__/
 mediciones/
 reportes/
 calcampo_ajustes.json
+build/
+dist/

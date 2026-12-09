@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+import threading
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -143,12 +145,23 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="calcampo.web", description="App web de Calcampo")
     ap.add_argument("--puerto", type=int, default=8000)
     ap.add_argument("--simulado", action="store_true", help="Usar un equipo simulado por defecto")
+    ap.add_argument("--abrir", action="store_true", help="Abrir la app en el navegador al arrancar")
     ap.add_argument("--reportes", default=None,
                     help="Carpeta donde se guardan los reportes (por defecto, la última elegida en la app, o ./reportes)")
     args = ap.parse_args(argv)
 
+    url_local = f"http://localhost:{args.puerto}"
     sesion = Sesion(args.reportes, archivo_ajustes=Path("calcampo_ajustes.json"))
-    servidor = ThreadingHTTPServer(("0.0.0.0", args.puerto), crear_manejador(sesion, args.simulado))
+    try:
+        servidor = ThreadingHTTPServer(("0.0.0.0", args.puerto), crear_manejador(sesion, args.simulado))
+    except OSError:
+        # El puerto está ocupado: lo más probable es que Calcampo ya esté abierto.
+        print(f"El puerto {args.puerto} está ocupado: Calcampo ya parece estar funcionando en {url_local}")
+        if args.abrir:
+            webbrowser.open(url_local)
+        return 1
+    if args.abrir:
+        threading.Timer(1.0, webbrowser.open, (url_local,)).start()
     print("Calcampo está funcionando. Abra en el navegador:")
     print(f"  En este computador:  http://localhost:{args.puerto}")
     for ip in direcciones_locales():

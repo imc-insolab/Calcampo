@@ -76,17 +76,46 @@ def validar_crudo(y: np.ndarray, saturacion: float) -> None:
         )
 
 
+# Carpetas donde el instalador del SDK OceanDirect deja su paquete de Python (Windows).
+CARPETAS_SDK = [
+    r"C:\Program Files\Ocean Optics\OceanDirect SDK\Python",
+    r"C:\Program Files\Ocean Insight\OceanDirect SDK\Python",
+    r"C:\Program Files (x86)\Ocean Optics\OceanDirect SDK\Python",
+]
+
+
+def _importar_oceandirect():
+    """Importa OceanDirect; si no está en el Python en uso (por ejemplo, en el .exe), lo busca
+    en la carpeta de instalación del SDK (o en la variable de entorno OCEANDIRECT_SDK)."""
+    import os
+    import sys
+
+    try:
+        from oceandirect.OceanDirectAPI import OceanDirectAPI, OceanDirectError
+        return OceanDirectAPI, OceanDirectError
+    except ImportError:
+        pass
+    candidatas = [os.environ.get("OCEANDIRECT_SDK")] + CARPETAS_SDK
+    for carpeta in filter(None, candidatas):
+        if os.path.isdir(os.path.join(carpeta, "oceandirect")) and carpeta not in sys.path:
+            sys.path.append(carpeta)
+            try:
+                from oceandirect.OceanDirectAPI import OceanDirectAPI, OceanDirectError
+                return OceanDirectAPI, OceanDirectError
+            except ImportError:
+                sys.path.remove(carpeta)
+    raise SinEquipo(
+        "No se encontró el SDK OceanDirect de Ocean. Instálelo (queda en "
+        "C:\\Program Files\\Ocean Optics\\OceanDirect SDK) o indique su carpeta Python en la "
+        "variable de entorno OCEANDIRECT_SDK."
+    )
+
+
 class EquipoOceanDirect(Equipo):
     """Espectrómetro Ocean conectado por USB, mediante OceanDirect."""
 
     def __init__(self, numero_serie: str | None = None):
-        try:
-            from oceandirect.OceanDirectAPI import OceanDirectAPI, OceanDirectError
-        except ImportError as e:
-            raise SinEquipo(
-                "No está instalado el paquete 'oceandirect'. Instale el SDK OceanDirect de Ocean "
-                "y su paquete de Python (ver README)."
-            ) from e
+        OceanDirectAPI, OceanDirectError = _importar_oceandirect()
         self._error = OceanDirectError
         self._api = OceanDirectAPI()
         if self._api.find_usb_devices() == 0:

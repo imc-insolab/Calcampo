@@ -100,6 +100,19 @@ grabarlos en OceanView) → liberar equipo, grabar coeficientes, releer →
 medición de verificación. Se registran la fibra, la ranura, las horas de la
 lámpara y la temperatura.
 
+## Ejecutable de Windows (Calcampo.exe)
+
+GitHub Actions genera `Calcampo.exe` en cada cambio (flujo *Ejecutable de Windows*, artefacto
+`Calcampo-<commit>`): corre las pruebas, arma el .exe con PyInstaller (`calcampo.spec`) y lo prueba
+con el equipo simulado. Para armarlo a mano en Windows: `pip install pyinstaller` y
+`pyinstaller calcampo.spec`.
+
+Doble clic en `Calcampo.exe`: arranca la app, abre el navegador y muestra en su ventana las
+direcciones para el celular; al cerrar la ventana se detiene. Reportes y ajustes quedan junto al
+.exe. No necesita Python, pero sí el SDK OceanDirect instalado (lo busca en
+`C:\Program Files\Ocean Optics\OceanDirect SDK\Python` o en la variable `OCEANDIRECT_SDK`).
+Opciones: `--simulado`, `--puerto N`, `--no-abrir`.
+
 ## Diagnóstico
 
 El programa avisa si no llega luz, si la fuente es continua o no es Hg-Ar,
