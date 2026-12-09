@@ -393,7 +393,6 @@ function pintar(e) {
   $("sec-verif").classList.toggle("oculto", !ver);
   if (ver) pintarResultado("res-verif", ver, "verificacion", e.coeficientes_cambiados);
   $("sec-reiniciar").classList.toggle("oculto", !ini);
-  pedirReporte(e, ini, ver);
   if (ini) {
     const n = (e.lecturas || []).length;
     const contenido = n > 1 ? `compara la primera lectura (antes) con la última (después), ${n} lecturas en total`
@@ -542,19 +541,16 @@ $("b-config").onclick = () => accion("/api/configurar", {
 $("b-liberar").onclick = () => accion("/api/liberar");
 $("b-releer").onclick = () => accion("/api/releer");
 $("b-reiniciar").onclick = () => { graficados = {}; accion("/api/reiniciar"); };
-// Después de cada lectura se ofrece guardar el reporte; nunca se guarda solo, solo con el botón.
-function pedirReporte(e, ini, ver, forzar = false) {
+// La ventana del reporte solo se abre con el botón «Guardar reporte…»; el reporte nunca se guarda solo.
+function pedirReporte(e, ini, ver) {
   const r = ver || ini;
   if (!r || e.etapa === "trabajando") return;
-  const clave = "reporte:" + (e.numero_reporte || "") + ":" + (e.lecturas || []).length + ":" + (r.fecha || "");
-  if (!forzar && sessionStorage.getItem(clave)) return;
-  sessionStorage.setItem(clave, "1");
   $("dlg-veredicto").innerHTML = `<div class="veredicto ${r.veredicto}">${VEREDICTOS[r.veredicto] || esc(r.veredicto)}</div>`;
   const n = (e.lecturas || []).length;
   $("dlg-texto").textContent = (n > 1
     ? `Lectura ${n} terminada. El reporte ${e.numero_reporte || ""} muestra los coeficientes y los resultados antes (lectura 1) y después (lectura ${n}).`
     : `Medición inicial terminada. Si cambia los coeficientes y mide de nuevo, el reporte ${e.numero_reporte || ""} mostrará el antes y el después.`)
-    + " El reporte solo se guarda si pulsa el botón.";
+   ;
   $("dlg-carpeta").value = e.carpeta_reportes || "";
   $("dlg-recientes").innerHTML = (e.carpetas_recientes || []).map(c => `<option value="${esc(c)}">`).join("");
   $("dlg-resp").value = e.condiciones.responsable || "";
@@ -620,7 +616,7 @@ $("k-medir").onclick = async () => {
   vigilar();
 };
 
-$("b-reporte").onclick = () => { if (estado) pedirReporte(estado, estado.resultados.inicial, estado.resultados.verificacion, true); };
+$("b-reporte").onclick = () => { if (estado) pedirReporte(estado, estado.resultados.inicial, estado.resultados.verificacion); };
 actualizar().then(vivo);
 </script>
 </body>
