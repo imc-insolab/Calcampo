@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import threading
 import webbrowser
@@ -22,6 +23,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .sesion import Sesion
+
+
+class Servidor(ThreadingHTTPServer):
+    """Servidor HTTP que no comparte el puerto con otra copia de Calcampo.
+
+    En Windows, SO_REUSEADDR (que activa ThreadingHTTPServer) deja que dos procesos escuchen
+    en el mismo puerto; allí se usa SO_EXCLUSIVEADDRUSE para que la segunda copia lo detecte."""
+
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 PAGINA = Path(__file__).parent / "estatico" / "index.html"
 
@@ -159,7 +174,7 @@ def main(argv=None):
     url_local = f"http://localhost:{args.puerto}"
     sesion = Sesion(args.reportes, archivo_ajustes=Path("calcampo_ajustes.json"))
     try:
-        servidor = ThreadingHTTPServer(("0.0.0.0", args.puerto), crear_manejador(sesion, args.simulado))
+        servidor = Servidor(("0.0.0.0", args.puerto), crear_manejador(sesion, args.simulado))
     except OSError:
         # El puerto está ocupado: lo más probable es que Calcampo ya esté abierto.
         print(f"El puerto {args.puerto} está ocupado: Calcampo ya parece estar funcionando en {url_local}")

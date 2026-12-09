@@ -237,3 +237,13 @@ def test_cambiar_parametros_despues_de_la_lampara_obliga_a_repetirla(servidor):
     assert e["etapa"] == "listo_oscuro"
     e = llamar(base, "/api/adquisicion", {"config": {"snr_objetivo": 200}})
     assert e["etapa"] == "listo_lampara"
+
+
+def test_segunda_copia_no_comparte_el_puerto(tmp_path):
+    from calcampo.web import Servidor
+    uno = Servidor(("127.0.0.1", 0), crear_manejador(Sesion(tmp_path)))
+    try:
+        with pytest.raises(OSError):
+            Servidor(("127.0.0.1", uno.server_address[1]), crear_manejador(Sesion(tmp_path)))
+    finally:
+        uno.server_close()
