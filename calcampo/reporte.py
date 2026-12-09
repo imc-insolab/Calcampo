@@ -1,0 +1,242 @@
+"""Reporte de calibración en HTML imprimible (se guarda como PDF desde el navegador).
+
+`generar_html(datos)` recibe el diccionario que arma `Sesion.datos_reporte()`:
+equipo, resolución, condiciones, resultados inicial y de verificación, y los
+espectros para el gráfico. No usa dependencias externas.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from datetime import datetime
+from pathlib import Path
+
+VEREDICTOS = {
+    "calibrado": ("CALIBRADO", "Todas las líneas están dentro de la tolerancia.", "ok"),
+    "fuera_de_tolerancia": ("FUERA DE TOLERANCIA", "Una o más líneas superan la tolerancia.", "mal"),
+    "no_concluyente": ("NO CONCLUYENTE", "La medición no permite concluir; ver observaciones.", "nc"),
+}
+NOMBRES_COEF = ("Intercepto (I)", "1er coeficiente (C1)", "2do coeficiente (C2)", "3er coeficiente (C3)")
+ESTADOS = {"normal": "", "saturado_estimado": "saturada, estimada", "saturado_descartado": "saturada, excluida"}
+
+
+def e(texto) -> str:
+    return html.escape("" if texto is None else str(texto))
+
+
+def n(valor, decimales=3, signo=False) -> str:
+    if valor is None:
+        return "—"
+    return f"{valor:+.{decimales}f}" if signo else f"{valor:.{decimales}f}"
+
+
+def x(valor) -> str:
+    return "—" if valor is None else f"{valor:.10e}"
+
+
+def grafico_svg(espectro: dict | None, lineas: list[dict], ancho=700, alto=230) -> str:
+    if not espectro or not espectro.get("lambda_nm"):
+        return ""
+    lam, y = espectro["lambda_nm"], espectro["intensidad"]
+    m_i, m_d, m_a, m_b = 30, 10, 10, 26
+    x0, x1 = lam[0], lam[-1]
+    X = lambda v: m_i + (v - x0) / (x1 - x0) * (ancho - m_i - m_d)
+    Y = lambda v: alto - m_b - max(0.0, min(1.0, v)) * (alto - m_a - m_b)
+    partes = [f'<svg viewBox="0 0 {ancho} {alto}" xmlns="http://www.w3.org/2000/svg" class="graf">']
+    rango = x1 - x0
+    paso = 10 ** int(f"{rango / 5:e}".split("e")[1])
+    paso = paso * 2 if rango / paso > 10 else paso
+    v = (int(x0 / paso) + 1) * paso
+    while v <= x1:
+        if X(v) > ancho - m_d - 30:  # deja espacio a la etiqueta "nm"
+            break
+        partes.append(f'<line x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{m_a}" y2="{alto - m_b}" stroke="#e6e9ec"/>'
+                      f'<text x="{X(v):.1f}" y="{alto - 8}" font-size="10" text-anchor="middle" fill="#555">{v:g}</text>')
+        v += paso
+    for l in lineas:
+        color = "#888" if l["pasa"] is None else ("#1d7a46" if l["pasa"] else "#b3261e")
+        partes.append(f'<line x1="{X(l["referencia_nm"]):.1f}" x2="{X(l["referencia_nm"]):.1f}" y1="{m_a}" '
+                      f'y2="{alto - m_b}" stroke="{color}" stroke-dasharray="3 3"/>')
+    puntos = " ".join(f"{X(a):.1f},{Y(b):.1f}" for a, b in zip(lam, y))
+    partes.append(f'<polyline points="{puntos}" fill="none" stroke="#0f3d5c" stroke-width="1"/>')
+    partes.append(f'<line x1="{m_i}" x2="{ancho - m_d}" y1="{alto - m_b}" y2="{alto - m_b}" stroke="#888"/>')
+    partes.append(f'<text x="{ancho - m_d}" y="{alto - 8}" font-size="10" text-anchor="end" fill="#555">nm</text></svg>')
+    return "".join(partes)
+
+
+def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
+    filas = []
+    for l in r["lineas"]:
+        pasa = "—" if l["pasa"] is None else ('<b class="ok">Sí</b>' if l["pasa"] else '<b class="mal">No</b>')
+        filas.append(
+            f"<tr><td>{e(l['elemento'])}</td><td>{n(l['referencia_nm'], 4)}</td><td>{n(l['medida_nm'], 4)}</td>"
+            f"<td>{n(l['desviacion_nm'], 4, True)}</td><td>{pasa}</td>"
+            + (f"<td>{n(l['desviacion_nueva_nm'], 4, True)}</td>" if con_nuevos else "")
+            + f"<td>{n(l['fwhm_nm'], 2)}</td><td>{e(ESTADOS.get(l['estado'], ''))}</td></tr>"
+        )
+    cab = ("<tr><th>Elem.</th><th>λ referencia NIST (nm)</th><th>λ medida (nm)</th><th>Desviación (nm)</th>"
+           "<th>Pasa</th>" + ("<th>Desv. con coef. recomendados</th>" if con_nuevos else "")
+           + "<th>FWHM (nm)</th><th>Nota</th></tr>")
+    return f'<table class="datos">{cab}{"".join(filas)}</table>'
+
+
+def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool) -> str:
+    rotulo, frase, clase = VEREDICTOS.get(r["veredicto"], (r["veredicto"], "", "nc"))
+    partes = [f"<h2>{e(titulo)}</h2>",
+              f'<div class="veredicto {clase}"><b>{rotulo}</b> · {e(frase)}</div>']
+    if r.get("fecha"):
+        partes.append(f'<p class="peq">Medición: {e(r["fecha"].replace("T", " "))}'
+                      + (" · Parámetros: " + ", ".join(f'{g["tiempo_us"] / 1000:g} ms × {g["promedios"]}' for g in r.get("grupos", []))
+                         if r.get("grupos") else "") + "</p>")
+    if r["lineas"]:
+        partes.append(
+            '<table class="resumen"><tr>'
+            f'<td><small>Resolución medida (FWHM)</small>{n(r.get("resolucion_medida_nm"))} nm</td>'
+            f'<td><small>Tolerancia</small>± {n(r.get("tolerancia_nm"))} nm</td>'
+            f'<td><small>Error RMS</small>{n(r.get("rms_actual_nm"), 4)} nm</td>'
+            f'<td><small>Líneas evaluadas</small>{sum(1 for l in r["lineas"] if l["pasa"] is not None)}</td>'
+            "</tr></table>"
+        )
+        partes.append(grafico_svg(espectro, r["lineas"]))
+        partes.append(_tabla_lineas(r, inicial and r.get("coeficientes_recomendados") is not None))
+    obs = [h["mensaje"] for h in r.get("hallazgos", [])] + list(r.get("avisos", []))
+    if obs:
+        partes.append("<h3>Observaciones</h3><ul class=\"peq\">" + "".join(f"<li>{e(o)}</li>" for o in obs) + "</ul>")
+    return "".join(partes)
+
+
+def generar_html(datos: dict) -> str:
+    eq = datos["equipo"]
+    ini = datos["resultados"].get("inicial")
+    ver = datos["resultados"].get("verificacion")
+    cond = datos.get("condiciones", {})
+    resol = (datos.get("resolucion") or {}).get("medida")
+    final = ver or ini
+    rotulo, frase, clase = VEREDICTOS.get(final["veredicto"], ("—", "", "nc")) if final else ("SIN MEDICIÓN", "", "nc")
+    numero = datos.get("numero_reporte") or ""
+
+    coef = ""
+    if ini:
+        recomendados = ini.get("coeficientes_recomendados")
+        en_equipo = (ver or {}).get("coeficientes_actuales")
+        filas = "".join(
+            f"<tr><td>{NOMBRES_COEF[i]}</td><td>{x(ini['coeficientes_actuales'][i])}</td>"
+            f"<td>{x(recomendados[i]) if recomendados else '—'}</td>"
+            + (f"<td>{x(en_equipo[i])}</td>" if en_equipo else "")
+            + "</tr>"
+            for i in range(4)
+        )
+        coef = ("<h2>Coeficientes de calibración</h2><p class=\"peq\">λ(p) = I + C1·p + C2·p² + C3·p³, con p el píxel desde 0.</p>"
+                '<table class="datos"><tr><th>Coeficiente</th><th>Antes</th><th>Recomendado</th>'
+                + ("<th>En el equipo al verificar</th>" if en_equipo else "") + f"</tr>{filas}</table>")
+        if ini.get("r2") is not None:
+            coef += (f'<p class="peq">Ajuste con los coeficientes recomendados: R² = {ini["r2"]:.8f}; '
+                     f'error estándar = {n(ini.get("error_estandar_nm"), 4)} nm; '
+                     f'RMS = {n(ini.get("rms_nuevo_nm"), 4)} nm.</p>')
+
+    resol_txt = (f"{n(resol['fwhm_nm'], 2)} nm (FWHM mediana de {resol['lineas']} líneas; "
+                 f"{n(resol['fwhm_min_nm'], 2)} a {n(resol['fwhm_max_nm'], 2)} nm según la zona)"
+                 if resol else "No medida")
+    filas_eq = [
+        ("Número de serie", eq.get("numero_serie")), ("Modelo", eq.get("modelo")),
+        ("Rango", f'{n(eq["rango_nm"][0], 1)} – {n(eq["rango_nm"][1], 1)} nm · {eq.get("n_pixeles")} píxeles'),
+        ("Resolución", resol_txt),
+        ("Dispersión", f'{n((datos.get("resolucion") or {}).get("dispersion_nm_px"), 3)} nm/píxel'),
+        ("Fibra", cond.get("fibra") or "—"), ("Ranura", cond.get("ranura") or "—"),
+        ("Horas de la lámpara", n(cond.get("horas_lampara"), 0) if cond.get("horas_lampara") is not None else "—"),
+        ("Temperatura ambiente", f'{n(cond.get("temperatura_ambiente_c"), 1)} °C' if cond.get("temperatura_ambiente_c") is not None else "—"),
+    ]
+    tabla_eq = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in filas_eq)
+
+    return f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reporte de calibración {e(eq.get("numero_serie"))} {e(numero)}</title>
+<style>
+  @page {{ size: A4; margin: 14mm; }}
+  body {{ font: 11pt/1.4 system-ui, "Segoe UI", Roboto, Arial, sans-serif; color: #1b2530; margin: 0 auto; max-width: 820px; padding: 16px; }}
+  h1 {{ font-size: 17pt; margin: 0; }} h2 {{ font-size: 12.5pt; margin: 18px 0 6px; border-bottom: 1.5px solid #0f3d5c; padding-bottom: 3px; color: #0f3d5c; }}
+  h3 {{ font-size: 11pt; margin: 10px 0 4px; }}
+  .cab {{ display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; border-bottom: 3px solid #0f3d5c; padding-bottom: 8px; }}
+  .cab .der {{ text-align: right; font-size: 9.5pt; color: #444; }}
+  table {{ border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }}
+  .datos th, .datos td {{ border: 1px solid #cfd6dc; padding: 3px 6px; font-size: 9.5pt; text-align: right; }}
+  .datos th {{ background: #eef2f5; font-weight: 600; }} .datos td:first-child, .datos th:first-child {{ text-align: left; }}
+  .equipo th {{ text-align: left; width: 34%; color: #555; font-weight: 500; padding: 2px 6px; }} .equipo td {{ padding: 2px 6px; }}
+  .resumen td {{ border: 1px solid #cfd6dc; padding: 5px 8px; font-weight: 600; }} .resumen small {{ display: block; font-weight: 400; color: #555; font-size: 8.5pt; }}
+  .veredicto {{ padding: 8px 10px; border-radius: 6px; margin: 6px 0; }}
+  .veredicto.ok {{ background: #e4f4ea; color: #1d7a46; }} .veredicto.mal {{ background: #fff3d6; color: #8a5a00; }} .veredicto.nc {{ background: #fbe9e7; color: #b3261e; }}
+  .grande {{ font-size: 13pt; }} .ok {{ color: #1d7a46; }} .mal {{ color: #b3261e; }}
+  .peq {{ font-size: 9.5pt; color: #444; }}
+  .graf {{ width: 100%; height: auto; border: 1px solid #cfd6dc; margin: 6px 0; }}
+  .firmas {{ display: flex; gap: 30px; margin-top: 36px; }} .firmas div {{ flex: 1; border-top: 1px solid #555; padding-top: 4px; font-size: 9.5pt; }}
+  .barra {{ position: sticky; top: 0; background: #fff; padding: 8px 0; display: flex; gap: 8px; }}
+  .barra button {{ font: inherit; padding: 10px 14px; border: 0; border-radius: 8px; background: #0f3d5c; color: #fff; }}
+  .junto {{ break-inside: avoid; }} h2, h3 {{ break-after: avoid; }} tr, .graf, .resumen {{ break-inside: avoid; }}
+  @media print {{ .barra {{ display: none; }} body {{ padding: 0; }} }}
+</style></head><body>
+<div class="barra"><button onclick="window.print()">Imprimir o guardar PDF</button></div>
+<div class="cab">
+  <div><h1>Reporte de verificación de calibración en longitud de onda</h1>
+  <div class="peq">Espectrómetro con lámpara de calibración Hg-Ar · Calcampo</div></div>
+  <div class="der">Reporte {e(numero)}<br>{e(datos.get("fecha_reporte", "").replace("T", " "))}</div>
+</div>
+
+{'<div class="veredicto nc"><b>EQUIPO SIMULADO</b> · Reporte de práctica, sin valor de calibración.</div>' if datos.get("simulado") else ""}
+<section class="junto"><h2>Resultado</h2>
+<div class="veredicto {clase} grande"><b>{rotulo}</b> · {e(frase)}</div>
+<p class="peq">{"Resultado de la medición de verificación, después de ingresar los coeficientes recomendados." if ver else "Resultado de la medición inicial."}</p></section>
+
+<section class="junto"><h2>Equipo y condiciones</h2><table class="equipo">{tabla_eq}</table></section>
+
+<section class="junto"><h2>Método</h2><p class="peq">
+Se midió una lámpara Hg-Ar con el tiempo de integración ajustado para cada grupo de picos (sin saturar), con resta de oscuro tomado con los mismos parámetros.
+El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó con la longitud de onda en aire de la base NIST Atomic Spectra Database
+(prioridad a las líneas prominentes de Hg-Ar que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
+Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).</p></section>
+
+{f"<section>{_bloque_resultado('Medición inicial', ini, datos['espectros'].get('inicial'), True)}</section>" if ini else ""}
+{f'<section class="junto">{coef}</section>' if coef else ""}
+{f"<section>{_bloque_resultado('Medición de verificación (después del cambio de coeficientes)', ver, datos['espectros'].get('verificacion'), False)}</section>" if ver else ""}
+{f'<section><h2>Observaciones del responsable</h2><p>{e(cond.get("observaciones"))}</p></section>' if cond.get("observaciones") else ""}
+
+<div class="junto"><div class="firmas"><div>Realizado por: {e(cond.get("responsable") or "")}</div><div>Revisado por:</div><div>Fecha:</div></div>
+<p class="peq" style="margin-top:18px">Generado por Calcampo. Los residuos del ajuste no garantizan la exactitud a largo plazo: recalibre después de cambiar la ranura y, en equipos sin ranura, al cambiar o desatornillar la fibra.</p></div>
+</body></html>"""
+
+
+def guardar(datos: dict, carpeta: Path) -> Path:
+    """Guarda el reporte (HTML) y sus datos (JSON) en carpeta/<serie>/; devuelve la ruta del HTML."""
+    serie = "".join(c for c in datos["equipo"]["numero_serie"] if c.isalnum() or c in "-_") or "equipo"
+    destino = Path(carpeta) / serie
+    destino.mkdir(parents=True, exist_ok=True)
+    base = datos["numero_reporte"]
+    (destino / f"{base}.json").write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
+    ruta = destino / f"{base}.html"
+    ruta.write_text(generar_html(datos), encoding="utf-8")
+    return ruta
+
+
+def historial(carpeta: Path, serie: str | None = None) -> list[dict]:
+    """Resumen de los reportes guardados (más reciente primero)."""
+    salida = []
+    for archivo in Path(carpeta).glob("*/*.json"):
+        try:
+            d = json.loads(archivo.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if serie and d["equipo"]["numero_serie"] != serie:
+            continue
+        final = d["resultados"].get("verificacion") or d["resultados"].get("inicial") or {}
+        resol = (d.get("resolucion") or {}).get("medida") or {}
+        salida.append({
+            "numero_reporte": d["numero_reporte"], "fecha": d.get("fecha_reporte"),
+            "numero_serie": d["equipo"]["numero_serie"], "veredicto": final.get("veredicto"),
+            "resolucion_nm": resol.get("fwhm_nm"), "rms_nm": final.get("rms_actual_nm"),
+            "verificado": "verificacion" in d["resultados"],
+        })
+    return sorted(salida, key=lambda h: h["fecha"] or "", reverse=True)
+
+
+def numero_nuevo(serie: str) -> str:
+    return f"{serie}-{datetime.now():%Y%m%d-%H%M%S}"

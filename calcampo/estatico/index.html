@@ -35,7 +35,7 @@
   .dato { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .92rem; }
   .dato dt { color: var(--suave); } .dato dd { margin: 0; font-variant-numeric: tabular-nums; }
   label { display: block; font-size: .9rem; color: var(--suave); margin-bottom: 8px; }
-  input[type=number], input[type=text] { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
+  input[type=number], input[type=text], textarea { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
   .check { display: flex; align-items: center; gap: 8px; color: var(--texto); margin: 8px 0 12px; }
   .pasos { display: flex; gap: 6px; margin-bottom: 12px; }
   .pasos span { flex: 1; text-align: center; font-size: .78rem; padding: 6px 2px; border-radius: 8px; background: #eef1f4; color: var(--suave); }
@@ -51,6 +51,9 @@
   .resol { background: var(--primario-claro); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
   .resol small { display: block; color: var(--primario); font-size: .78rem; font-weight: 600; }
   .resol b { font-size: 1.15rem; }
+  .hist { display: flex; gap: 8px; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--borde); color: var(--texto); text-decoration: none; font-size: .88rem; }
+  .hist span:last-child { color: var(--suave); }
+  a.boton { display: block; text-align: center; text-decoration: none; border-radius: 10px; padding: 12px 16px; background: var(--primario); color: #fff; font-weight: 600; }
   .avisos { color: var(--suave); font-size: .85rem; padding-left: 18px; }
   .metricas { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; }
   .metricas div { background: #f6f8fa; border-radius: 8px; padding: 8px 10px; }
@@ -95,6 +98,7 @@
       <dl class="dato" id="equipo-datos"></dl>
       <div class="resol"><small>Resolución del equipo</small><div id="equipo-resol"></div></div>
       <ul class="avisos" id="equipo-avisos"></ul>
+      <div id="historial"></div>
       <details style="margin-top:10px">
         <summary>Tolerancia y resolución</summary>
         <p class="nota">La tolerancia es una fracción de la resolución medida con los propios picos de la lámpara.</p>
@@ -109,7 +113,9 @@
           <label>Ranura (p. ej. 25 µm)<input type="text" id="c-ranura" maxlength="80"></label>
           <label>Horas de uso de la lámpara<input type="number" id="c-horas" min="0"></label>
           <label>Temperatura ambiente (°C)<input type="number" id="c-temp" step="0.1"></label>
+          <label>Responsable (para el reporte)<input type="text" id="c-resp" maxlength="80"></label>
         </div>
+        <label>Observaciones (aparecen en el reporte)<textarea id="c-obs" rows="2" maxlength="1000"></textarea></label>
         <button class="secundario" id="b-config">Guardar</button>
       </details>
     </div>
@@ -155,6 +161,10 @@
   </section>
 
   <section id="sec-reiniciar" class="oculto">
+    <h2>Reporte de calibración</h2>
+    <p class="nota" id="reporte-info" style="margin:0 0 10px"></p>
+    <a class="boton" href="/reporte" target="_blank" id="b-reporte">Ver reporte (imprimir o guardar PDF)</a>
+    <div style="height:10px"></div>
     <button class="secundario" id="b-reiniciar">Empezar una verificación nueva</button>
   </section>
 </main>
@@ -260,10 +270,15 @@ function pintar(e) {
     $("equipo-resol").innerHTML = med
       ? `<b>${fmt(med.fwhm_nm, 2)} nm</b> (FWHM mediana)<br><span class="nota">Medida con ${med.lineas} líneas de ${fmt(med.rango_nm[0], 0)} a ${fmt(med.rango_nm[1], 0)} nm · entre ${fmt(med.fwhm_min_nm, 2)} y ${fmt(med.fwhm_max_nm, 2)} nm según la zona · dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel</span>`
       : `<b>Por medir</b><br><span class="nota">Se determina con el ancho de las líneas de la lámpara en la primera medición. Dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel; con este detector no puede ser mejor que ≈ ${fmt(res.limite_pixeles_nm, 2)} nm (la ranura y la fibra la empeoran).</span>`;
+    const hv = { calibrado: "Calibrado", fuera_de_tolerancia: "Fuera de tolerancia", no_concluyente: "No concluyente" };
+    $("historial").innerHTML = e.historial.length ? `<h3>Reportes anteriores de este equipo</h3>` + e.historial.map(h =>
+      `<a class="hist" href="/reportes/${encodeURIComponent(h.numero_serie)}/${encodeURIComponent(h.numero_reporte)}.html" target="_blank">
+        <span>${esc((h.fecha || "").replace("T", " ").slice(0, 16))}</span><span>${hv[h.veredicto] || "—"}${h.verificado ? " · verificado" : ""}</span>
+        <span>${h.resolucion_nm ? fmt(h.resolucion_nm, 2) + " nm" : ""}</span></a>`).join("") : "";
     $("equipo-avisos").innerHTML = q.avisos.map(a => `<li>${esc(a)}</li>`).join("");
     if (document.activeElement !== $("c-factor")) $("c-factor").value = e.config.factor_tolerancia;
     if (document.activeElement !== $("c-resol")) $("c-resol").value = e.config.resolucion_esperada_nm ?? "";
-    const cond = e.condiciones, campos = { "c-fibra": cond.fibra, "c-ranura": cond.ranura, "c-horas": cond.horas_lampara, "c-temp": cond.temperatura_ambiente_c };
+    const cond = e.condiciones, campos = { "c-fibra": cond.fibra, "c-ranura": cond.ranura, "c-horas": cond.horas_lampara, "c-temp": cond.temperatura_ambiente_c, "c-resp": cond.responsable, "c-obs": cond.observaciones };
     for (const [id, v] of Object.entries(campos)) if (document.activeElement !== $(id)) $(id).value = v ?? "";
   }
 
@@ -304,6 +319,7 @@ function pintar(e) {
   $("sec-verif").classList.toggle("oculto", !ver);
   if (ver) pintarResultado("res-verif", ver, "verificacion", e.coeficientes_cambiados);
   $("sec-reiniciar").classList.toggle("oculto", !ini);
+  if (ini) $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${ver ? "incluye la medición inicial y la de verificación" : "incluye la medición inicial; se completa al hacer la verificación"}. Se guarda automáticamente en el computador.`;
 }
 
 function pintarResultado(id, r, tipo, coefCambiados) {
@@ -394,7 +410,8 @@ $("b-config").onclick = () => accion("/api/configurar", {
   factor_tolerancia: parseFloat($("c-factor").value) || null,
   resolucion_esperada_nm: $("c-resol").value === "" ? 0 : parseFloat($("c-resol").value),
   condiciones: { fibra: $("c-fibra").value, ranura: $("c-ranura").value,
-                 horas_lampara: $("c-horas").value, temperatura_ambiente_c: $("c-temp").value },
+                 horas_lampara: $("c-horas").value, temperatura_ambiente_c: $("c-temp").value,
+                 responsable: $("c-resp").value, observaciones: $("c-obs").value },
 });
 $("b-liberar").onclick = () => accion("/api/liberar");
 $("b-releer").onclick = () => accion("/api/releer");

@@ -10,8 +10,8 @@ from calcampo.web import ThreadingHTTPServer, crear_manejador
 
 
 @pytest.fixture
-def servidor():
-    sesion = Sesion()
+def servidor(tmp_path):
+    sesion = Sesion(tmp_path / "reportes")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), crear_manejador(sesion))
     hilo = threading.Thread(target=srv.serve_forever, daemon=True)
     hilo.start()
@@ -124,3 +124,30 @@ def test_resolucion_del_equipo(servidor):
     # El simulador tiene FWHM de 3 píxeles
     assert m["fwhm_nm"] == pytest.approx(3 * r["dispersion_nm_px"], rel=0.15)
     assert m["lineas"] > 10 and m["fwhm_min_nm"] <= m["fwhm_nm"] <= m["fwhm_max_nm"]
+
+
+def test_reporte(servidor, tmp_path):
+    base, sesion = servidor
+    sesion.carpeta_reportes = tmp_path
+    with pytest.raises(urllib.error.HTTPError):
+        urllib.request.urlopen(base + "/reporte")
+    llamar(base, "/api/conectar", {"simulado": True})
+    llamar(base, "/api/configurar", {"condiciones": {"responsable": "Técnico de prueba", "fibra": "50 µm"}})
+    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/oscuro", {}); e = esperar(base)
+    numero = e["numero_reporte"]
+    html = urllib.request.urlopen(base + "/reporte").read().decode()
+    assert "Reporte de verificación de calibración" in html and "Técnico de prueba" in html and "<svg" in html
+    guardado = tmp_path / "SIM0001" / f"{numero}.html"
+    assert guardado.is_file()
+    # Verificación: mismo número de reporte, ahora con las dos mediciones
+    llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
+    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/oscuro", {}); e = esperar(base)
+    assert e["numero_reporte"] == numero
+    html = guardado.read_text(encoding="utf-8")
+    assert "Medición de verificación" in html and "En el equipo al verificar" in html
+    assert e["historial"][0]["numero_reporte"] == numero and e["historial"][0]["verificado"]
+    assert urllib.request.urlopen(f"{base}/reportes/SIM0001/{numero}.html").status == 200
+    with pytest.raises(urllib.error.HTTPError):
+        urllib.request.urlopen(f"{base}/reportes/..%2F..%2Fetc/passwd.html")

@@ -56,6 +56,14 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
             self.end_headers()
             self.wfile.write(cuerpo)
 
+        def _html(self, contenido: str):
+            cuerpo = contenido.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.end_headers()
+            self.wfile.write(cuerpo)
+
         def _cuerpo(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
             if not n:
@@ -73,6 +81,22 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                 self.wfile.write(cuerpo)
             elif ruta == "/api/estado":
                 self._json(sesion.estado())
+            elif ruta == "/reporte":
+                contenido = sesion.html_reporte()
+                if contenido is None:
+                    self._json({"error": "Todavía no hay mediciones para el reporte"}, HTTPStatus.NOT_FOUND)
+                else:
+                    self._html(contenido)
+            elif ruta.startswith("/reportes/"):
+                partes = ruta.split("/")
+                archivo = None
+                if len(partes) == 4 and partes[3].endswith(".html") and all(
+                        c.isalnum() or c in "-_." for c in partes[2] + partes[3]) and ".." not in ruta:
+                    archivo = sesion.carpeta_reportes / partes[2] / partes[3]
+                if archivo and archivo.is_file():
+                    self._html(archivo.read_text(encoding="utf-8"))
+                else:
+                    self._json({"error": "No encontrado"}, HTTPStatus.NOT_FOUND)
             elif ruta == "/api/en_vivo":
                 self._json(sesion.en_vivo())
             elif ruta.startswith("/api/espectro/"):
@@ -115,14 +139,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="calcampo.web", description="App web de Calcampo")
     ap.add_argument("--puerto", type=int, default=8000)
     ap.add_argument("--simulado", action="store_true", help="Usar un equipo simulado por defecto")
+    ap.add_argument("--reportes", default="reportes", help="Carpeta donde se guardan los reportes")
     args = ap.parse_args(argv)
 
-    sesion = Sesion()
+    sesion = Sesion(args.reportes)
     servidor = ThreadingHTTPServer(("0.0.0.0", args.puerto), crear_manejador(sesion, args.simulado))
     print("Calcampo está funcionando. Abra en el navegador:")
     print(f"  En este computador:  http://localhost:{args.puerto}")
     for ip in direcciones_locales():
         print(f"  Desde el celular:    http://{ip}:{args.puerto}")
+    print(f"Los reportes se guardan en {Path(args.reportes).resolve()}")
     print("El celular debe estar en la misma red Wi-Fi. Ctrl+C para detener.")
     try:
         servidor.serve_forever()

@@ -15,11 +15,13 @@ from __future__ import annotations
 import threading
 import traceback
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 
 from .calibracion import Configuracion, Resultado
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
+from . import reporte
 from .medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
 
 # Etapas
@@ -76,7 +78,9 @@ def resultado_a_dict(r: Resultado) -> dict:
 
 
 class Sesion:
-    def __init__(self):
+    def __init__(self, carpeta_reportes: str | Path = "reportes"):
+        self.carpeta_reportes = Path(carpeta_reportes)
+        self.numero_reporte: str | None = None
         self._candado = threading.Lock()
         self.equipo = None
         self.simulado = False
@@ -91,7 +95,8 @@ class Sesion:
         self.config = Configuracion()
         self.config_medicion = ConfigMedicion()
         # Condiciones de la medición (Ocean atribuye la deriva al tiempo y al ambiente)
-        self.condiciones = {"fibra": "", "ranura": "", "horas_lampara": None, "temperatura_ambiente_c": None}
+        self.condiciones = {"fibra": "", "ranura": "", "horas_lampara": None, "temperatura_ambiente_c": None,
+                            "responsable": "", "observaciones": ""}
         self._hilo: threading.Thread | None = None
         self.resoluciones: dict[str, dict] = {}  # por número de serie
         self._vivo = {"n": 0, "cuentas": None, "tiempo_us": None, "promedios": None, "hora": None}
@@ -164,7 +169,40 @@ class Sesion:
             "condiciones": self.condiciones,
             "resultados": self.resultados,
             "coeficientes_cambiados": self._coeficientes_cambiados(),
+            "numero_reporte": self.numero_reporte,
+            "historial": [] if info is None else reporte.historial(self.carpeta_reportes, info.numero_serie)[:5],
         }
+
+    # -- reporte --------------------------------------------------------
+    def datos_reporte(self) -> dict | None:
+        if not self.resultados or not self.equipo:
+            return None
+        estado = self.estado()
+        return {
+            "numero_reporte": self.numero_reporte,
+            "fecha_reporte": datetime.now().isoformat(timespec="seconds"),
+            "equipo": estado["equipo"],
+            "resolucion": estado["resolucion"],
+            "condiciones": dict(self.condiciones),
+            "factor_tolerancia": self.config.factor_tolerancia,
+            "resultados": self.resultados,
+            "espectros": self.espectros,
+            "simulado": self.simulado,
+        }
+
+    def html_reporte(self) -> str | None:
+        datos = self.datos_reporte()
+        return None if datos is None else reporte.generar_html(datos)
+
+    def guardar_reporte(self) -> Path | None:
+        datos = self.datos_reporte()
+        if datos is None:
+            return None
+        try:
+            return reporte.guardar(datos, self.carpeta_reportes)
+        except OSError as e:
+            self.error = f"No se pudo guardar el reporte: {e}"
+            return None
 
     def _resolucion(self, info) -> dict:
         """Resolución del equipo: la medida con la lámpara y, mientras tanto, el límite por píxeles."""
@@ -212,8 +250,10 @@ class Sesion:
     def configurar(self, factor_tolerancia=None, resolucion_esperada_nm=None, condiciones=None):
         with self._candado:
             for clave, valor in (condiciones or {}).items():
-                if clave in ("fibra", "ranura"):
+                if clave in ("fibra", "ranura", "responsable"):
                     self.condiciones[clave] = str(valor or "")[:80]
+                elif clave == "observaciones":
+                    self.condiciones[clave] = str(valor or "")[:1000]
                 elif clave in ("horas_lampara", "temperatura_ambiente_c"):
                     self.condiciones[clave] = None if valor in (None, "") else float(valor)
             if factor_tolerancia is not None:
@@ -289,6 +329,7 @@ class Sesion:
         with self._candado:
             self._exigir_libre()
             self.tipo = INICIAL
+            self.numero_reporte = None
             self.resultados.clear()
             self.espectros.clear()
             self.plan = None
@@ -372,8 +413,11 @@ class Sesion:
         self.resultados[self.tipo] = datos
         self.espectros[self.tipo] = self._espectro_para_grafico(medicion)
         self.medicion = medicion
+        if self.numero_reporte is None:
+            self.numero_reporte = reporte.numero_nuevo(self.equipo.info.numero_serie)
         self.etapa = RESULTADO
-        self.mensaje = "Medición terminada."
+        self.mensaje = "Medición terminada. El reporte quedó guardado."
+        self.guardar_reporte()
 
     def _espectro_para_grafico(self, medicion) -> dict:
         """Espectro neto normalizado por grupo, reducido a ~800 puntos."""
