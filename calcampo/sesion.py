@@ -478,9 +478,10 @@ class Sesion:
         self.medicion = medicion
         if self.numero_reporte is None:
             self.numero_reporte = reporte.numero_nuevo(self.equipo.info.numero_serie)
-        self.etapa = RESULTADO
-        self.mensaje = "Medición terminada. El reporte quedó guardado."
+        # Se guarda antes de anunciar el resultado: quien vea la etapa RESULTADO encuentra el archivo al día.
         self.guardar_reporte()
+        self.mensaje = "Medición terminada. El reporte quedó guardado."
+        self.etapa = RESULTADO
 
     def _espectro_para_grafico(self, medicion) -> dict:
         """Espectro neto normalizado por grupo, reducido a ~800 puntos."""
