@@ -247,3 +247,39 @@ def test_segunda_copia_no_comparte_el_puerto(tmp_path):
             Servidor(("127.0.0.1", uno.server_address[1]), crear_manejador(Sesion(tmp_path)))
     finally:
         uno.server_close()
+
+
+def test_correcciones_del_equipo_se_eligen_antes_de_medir(servidor, tmp_path):
+    base, sesion = servidor
+    e = llamar(base, "/api/conectar", {"simulado": True})
+    c = e["adquisicion"]["config"]
+    assert (c["correccion_oscuro_electrico"], c["correccion_no_linealidad"], c["boxcar"]) == (False, False, 0)
+    with pytest.raises(urllib.error.HTTPError):
+        llamar(base, "/api/lampara", {"config": {"boxcar": 99}})
+    llamar(base, "/api/lampara", {"config": {"correccion_oscuro_electrico": True, "correccion_no_linealidad": True, "boxcar": 2}})
+    esperar(base)
+    assert sesion.equipo.correcciones == {"oscuro_electrico": True, "no_linealidad": True, "boxcar": 2}
+    llamar(base, "/api/oscuro", {}); e = esperar(base)
+    r = e["resultados"]["inicial"]
+    assert r["adquisicion"]["config"]["boxcar"] == 2 and r["adquisicion"]["correcciones_aplicadas"]["oscuro_electrico"]
+    assert not r["adquisicion"]["es_recomendada"]
+    html = urllib.request.urlopen(base + "/reporte").read().decode()
+    assert "Corrección de oscuro eléctrico del equipo *" in html and "2 (5 píxeles)" in html
+    # Verificación con otros ajustes: el reporte avisa que la comparación no es directa
+    llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
+    llamar(base, "/api/lampara", {"config": {"correccion_oscuro_electrico": False, "correccion_no_linealidad": False, "boxcar": 0}})
+    esperar(base); llamar(base, "/api/oscuro", {}); esperar(base)
+    assert sesion.equipo.correcciones == {"oscuro_electrico": False, "no_linealidad": False, "boxcar": 0}
+    html = urllib.request.urlopen(base + "/reporte").read().decode()
+    assert "la comparación no es directa" in html
+
+
+def test_validacion_con_correcciones():
+    import numpy as np
+    from calcampo.equipo import EspectroInvalido, validar_crudo
+    y = np.array([-2000.0, 100.0, 60000.0])
+    with pytest.raises(EspectroInvalido):
+        validar_crudo(y, 65535)  # crudo: no se admiten negativos
+    validar_crudo(y, 65535, {"oscuro_electrico": True})  # con oscuro eléctrico sí, un poco
+    with pytest.raises(EspectroInvalido, match="no linealidad"):
+        validar_crudo(np.array([0.0, 1e6]), 65535, {"no_linealidad": True})  # divergencia como en el SR2

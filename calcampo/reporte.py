@@ -91,6 +91,12 @@ PARAMETROS_AUTO = [
     ("factor_agrupacion", "Factor para agrupar picos de tiempos parecidos", lambda v: f"{v:g}"),
     ("snr_minimo", "SNR mínima para detectar un pico", lambda v: f"{v:g}"),
 ]
+ACTIVADA = lambda v: "activada" if v else "desactivada"
+PARAMETROS_EQUIPO = [
+    ("correccion_oscuro_electrico", "Corrección de oscuro eléctrico del equipo", ACTIVADA),
+    ("correccion_no_linealidad", "Corrección de no linealidad del equipo", ACTIVADA),
+    ("boxcar", "Boxcar (suavizado del equipo)", lambda v: "0 (sin suavizado)" if not v else f"{v} ({2 * v + 1} píxeles)"),
+]
 PARAMETROS_MANUAL = [
     ("tiempo_manual_ms", "Tiempo de integración", lambda v: f"{v:g} ms"),
     ("promedios_manual", "Promedios", lambda v: f"{v:g}"),
@@ -122,7 +128,14 @@ def _tabla_adquisicion(r: dict) -> str:
         filas = []
         if usada.get("modo") != reco.get("modo"):
             filas.append('<tr><td>Modo *</td><td>Manual</td><td>Automático</td></tr>')
-        for clave, nombre, fmt in (PARAMETROS_MANUAL if manual else PARAMETROS_AUTO):
+        aplicadas = adq.get("correcciones_aplicadas") or {}
+        sin_soporte = {"correccion_oscuro_electrico": "oscuro_electrico", "correccion_no_linealidad": "no_linealidad",
+                       "boxcar": "boxcar"}
+        for clave, nombre, fmt in PARAMETROS_EQUIPO + (PARAMETROS_MANUAL if manual else PARAMETROS_AUTO):
+            if clave not in usada:
+                continue  # reportes anteriores a este parámetro
+            if clave in sin_soporte and sin_soporte[clave] in aplicadas and aplicadas[sin_soporte[clave]] is None and usada[clave]:
+                nombre += " (el equipo no la admite: no se aplicó)"
             distinto = usada.get(clave) != reco.get(clave)
             filas.append(f"<tr><td>{e(nombre)}{' *' if distinto else ''}</td><td>{e(fmt(usada[clave]))}</td>"
                          f"<td>{e(fmt(reco[clave]))}</td></tr>")
@@ -231,7 +244,19 @@ def _antes_y_despues(lecturas: list[dict]) -> str:
                       ("Líneas dentro de tolerancia", pasan),
                       ("Tolerancia (nm)", lambda r: "± " + n(r.get("tolerancia_nm")))):
         filas.append(f"<tr><td>{nombre}</td>" + "".join(f"<td>{e(f(l['resultado']))}</td>" for l in cols) + "</tr>")
+    def ajuste(r, clave):
+        cfg = (r.get("adquisicion") or {}).get("config") or {}
+        return cfg.get(clave)
+    for clave, nombre, fmt in PARAMETROS_EQUIPO:
+        if any(ajuste(l["resultado"], clave) is not None for l in cols):
+            filas.append(f"<tr><td>{e(nombre)}</td>" + "".join(
+                f"<td>{e(fmt(ajuste(l['resultado'], clave))) if ajuste(l['resultado'], clave) is not None else '—'}</td>"
+                for l in cols) + "</tr>")
     partes = ["<section><h2>Antes y después del cambio de coeficientes</h2>"]
+    distintos = [nombre for clave, nombre, _ in PARAMETROS_EQUIPO if ajuste(ra, clave) != ajuste(rd, clave)]
+    if distintos:
+        partes.append('<p class="peq mal"><b>Atención:</b> las lecturas de antes y después se hicieron con distinta '
+                      + e(", ".join(n.lower() for n in distintos)) + ": la comparación no es directa.</p>")
     if _mismos(antes.get("coeficientes_equipo"), despues.get("coeficientes_equipo")):
         partes.append('<p class="peq mal"><b>Atención:</b> el equipo tiene los mismos coeficientes en la primera y '
                       "en la última lectura: no se registró ningún cambio.</p>")

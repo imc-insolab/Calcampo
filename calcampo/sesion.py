@@ -109,6 +109,7 @@ class Sesion:
         self.config_medicion = ConfigMedicion()
         self._serie_config: str | None = None  # equipo para el que vale config_medicion
         self._config_plan = self.config_medicion  # la usada en la medición en curso
+        self._correcciones = {"aplicadas": {}, "avisos": []}
         # Condiciones de la medición (Ocean atribuye la deriva al tiempo y al ambiente)
         self.condiciones = {"fibra": "", "ranura": "", "horas_lampara": None, "temperatura_ambiente_c": None,
                             "responsable": "", "observaciones": ""}
@@ -496,7 +497,11 @@ class Sesion:
 
     def _tarea_lampara(self):
         self._config_plan = ConfigMedicion(**med.config_a_dict(self.config_medicion))
+        c = self._config_plan
+        self._correcciones = self.equipo.aplicar_correcciones(c.correccion_oscuro_electrico,
+                                                              c.correccion_no_linealidad, c.boxcar)
         plan = planificar(self.equipo, self._config_plan)
+        plan.avisos[:0] = self._correcciones["avisos"]
         if not plan.grupos:
             self.plan = None
             self.resultados[self.tipo] = {
@@ -531,6 +536,7 @@ class Sesion:
         usada = med.config_a_dict(self._config_plan)
         datos["adquisicion"] = dict(config=usada, recomendada=reco, es_recomendada=usada == reco,
                                     fijos=med.AJUSTES_FIJOS,
+                                    correcciones_aplicadas=self._correcciones["aplicadas"],
                                     exploracion_ms=self.plan.exploracion_tiempo_us / 1000,
                                     tiempo_total_s=round(sum(g["tiempo_us"] * g["promedios"] for g in datos["grupos"]) / 1e6, 2))
         datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())

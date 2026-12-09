@@ -78,10 +78,10 @@
   @keyframes p { 50% { opacity: .25; } }
   details summary { cursor: pointer; color: var(--primario); font-weight: 600; }
   .oculto { display: none !important; }
-  #dlg-reporte { position: fixed; inset: 0; background: rgba(15,30,45,.55); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px; }
-  #dlg-reporte .caja { background: var(--tarjeta); border-radius: 14px; padding: 16px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
-  #dlg-reporte h3 { margin: 0 0 6px; font-size: 1.1rem; }
-  @media (min-width: 640px) { #dlg-reporte { align-items: center; } }
+  #dlg-reporte, .dialogo { position: fixed; inset: 0; background: rgba(15,30,45,.55); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px; }
+  #dlg-reporte .caja, .dialogo .caja { background: var(--tarjeta); border-radius: 14px; padding: 16px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+  #dlg-reporte h3, .dialogo h3 { margin: 0 0 6px; font-size: 1.1rem; }
+  @media (min-width: 640px) { #dlg-reporte, .dialogo { align-items: center; } }
   .nota { font-size: .85rem; color: var(--suave); margin: 8px 0 0; }
 </style>
 </head>
@@ -154,7 +154,8 @@
         <label>SNR mínima para detectar un pico<input type="number" id="a-snr_minimo" step="1" min="3"></label>
       </div>
       <p class="nota" id="a-equipo"></p>
-      <p class="nota">Fijos: cuentas crudas (sin corrección de no linealidad ni de oscuro eléctrico), boxcar 0 y oscuro medido con los mismos parámetros.</p>
+      <p class="nota" id="a-correcciones"></p>
+      <p class="nota">Las correcciones del equipo (oscuro eléctrico, no linealidad y boxcar) se eligen en la ventana que aparece al pulsar «Medir lámpara». El oscuro se mide siempre con los mismos parámetros que la lámpara.</p>
       <p class="error oculto" id="a-error"></p>
       <div class="fila">
         <button class="secundario" id="a-guardar">Guardar parámetros</button>
@@ -202,6 +203,24 @@
     <button class="secundario" id="b-reiniciar">Empezar una verificación nueva</button>
   </section>
 </main>
+
+<div id="dlg-antes" class="dialogo oculto" role="dialog" aria-modal="true" aria-labelledby="dlg-antes-titulo">
+  <div class="caja">
+    <h3 id="dlg-antes-titulo">Antes de medir: correcciones del equipo</h3>
+    <p class="nota">Elija si el espectrómetro aplica sus propias correcciones. Lo recomendado para calibrar en longitud de onda es dejarlas <b>desactivadas</b> y el boxcar en 0: Calcampo resta su propio oscuro y el centro de los picos no mejora con ellas. En el SR2, la corrección de no linealidad deformaba los datos.</p>
+    <label class="check"><input type="checkbox" id="k-oscuro"> Corrección de oscuro eléctrico</label>
+    <label class="check"><input type="checkbox" id="k-linealidad"> Corrección de no linealidad</label>
+    <label>Boxcar (0 = sin suavizado; n promedia 2n+1 píxeles y ensancha los picos)<input type="number" id="k-boxcar" min="0" max="50" step="1"></label>
+    <p class="nota oculto" id="k-aviso" style="color:#8a5a00;font-weight:600"></p>
+    <p class="error oculto" id="k-error"></p>
+    <button id="k-medir">Medir con estos ajustes</button>
+    <div style="height:8px"></div>
+    <div class="fila">
+      <button class="secundario" id="k-reco">Usar los recomendados</button>
+      <button class="secundario" id="k-cancelar">Cancelar</button>
+    </div>
+  </div>
+</div>
 
 <div id="dlg-reporte" class="oculto" role="dialog" aria-modal="true" aria-labelledby="dlg-titulo">
   <div class="caja">
@@ -354,7 +373,7 @@ function pintar(e) {
   b.classList.remove("oculto");
   b.disabled = false;
   if (e.etapa === "trabajando") { b.innerHTML = `<span class="girando"></span>${esc(e.mensaje)}`; b.disabled = true; }
-  else if (e.etapa === "listo_lampara") { b.textContent = "Medir lámpara"; b.onclick = () => accion("/api/lampara"); }
+  else if (e.etapa === "listo_lampara") { b.textContent = "Medir lámpara"; b.onclick = () => preguntarCorrecciones(e); }
   else if (e.etapa === "listo_oscuro") { b.textContent = "Lámpara apagada: medir oscuro"; b.onclick = () => accion("/api/oscuro"); }
   else b.classList.add("oculto");
   $("grupos").textContent = e.grupos.length
@@ -393,6 +412,8 @@ function pintarAdquisicion(e) {
   const manual = c.modo === "manual";
   $("adq-resumen").textContent = (a.es_recomendada ? "recomendados" : "modificados")
     + (manual ? ` · manual ${fmtG(c.tiempo_manual_ms)} ms × ${c.promedios_manual}` : " · automático");
+  $("a-correcciones").textContent = `Correcciones del equipo: oscuro eléctrico ${c.correccion_oscuro_electrico ? "activada" : "desactivada"}, `
+    + `no linealidad ${c.correccion_no_linealidad ? "activada" : "desactivada"}, boxcar ${c.boxcar || 0}.`;
   if (a.tiempo_equipo_ms) $("a-equipo").textContent = `Este equipo admite tiempos de integración de ${fmtG(a.tiempo_equipo_ms[0])} a ${fmtG(a.tiempo_equipo_ms[1])} ms.`;
   const bloqueado = e.etapa === "trabajando";
   $("a-guardar").disabled = bloqueado; $("a-reco").disabled = bloqueado || a.es_recomendada;
@@ -555,6 +576,50 @@ $("dlg-ver").onclick = async () => {
     $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto");
   }
 };
+// Antes de cada medición se pregunta por las correcciones del equipo.
+const NOMBRES_CORR = { correccion_oscuro_electrico: "oscuro eléctrico", correccion_no_linealidad: "no linealidad", boxcar: "boxcar" };
+function preguntarCorrecciones(e) {
+  const c = e.adquisicion.config;
+  $("k-oscuro").checked = !!c.correccion_oscuro_electrico;
+  $("k-linealidad").checked = !!c.correccion_no_linealidad;
+  $("k-boxcar").value = c.boxcar || 0;
+  $("k-error").classList.add("oculto");
+  revisarCorrecciones();
+  $("dlg-antes").classList.remove("oculto");
+}
+function correccionesElegidas() {
+  return { correccion_oscuro_electrico: $("k-oscuro").checked, correccion_no_linealidad: $("k-linealidad").checked,
+           boxcar: $("k-boxcar").value === "" ? 0 : parseInt($("k-boxcar").value, 10) };
+}
+function revisarCorrecciones() {
+  // En una lectura posterior conviene repetir los ajustes de la primera, para comparar antes y después.
+  const previa = estado && estado.resultados.inicial && estado.resultados.inicial.adquisicion;
+  const aviso = $("k-aviso");
+  if (!previa || estado.tipo !== "verificacion") { aviso.classList.add("oculto"); return; }
+  const elegidas = correccionesElegidas();
+  const distintas = Object.keys(NOMBRES_CORR).filter(k => k in previa.config && previa.config[k] !== elegidas[k]);
+  aviso.textContent = distintas.length
+    ? `La primera lectura se hizo con otros ajustes de ${distintas.map(k => NOMBRES_CORR[k]).join(", ")}: para comparar antes y después, use los mismos.`
+    : "";
+  aviso.classList.toggle("oculto", !distintas.length);
+}
+["k-oscuro", "k-linealidad", "k-boxcar"].forEach(id => $(id).addEventListener("input", revisarCorrecciones));
+$("k-cancelar").onclick = () => $("dlg-antes").classList.add("oculto");
+$("k-reco").onclick = () => {
+  const r = estado.adquisicion.recomendada;
+  $("k-oscuro").checked = !!r.correccion_oscuro_electrico; $("k-linealidad").checked = !!r.correccion_no_linealidad;
+  $("k-boxcar").value = r.boxcar || 0; revisarCorrecciones();
+};
+$("k-medir").onclick = async () => {
+  try {
+    $("k-error").classList.add("oculto");
+    pintar(await api("/api/lampara", { config: correccionesElegidas() }));
+    $("dlg-antes").classList.add("oculto");
+    adqEditando = false;
+  } catch (err) { $("k-error").textContent = err.message; $("k-error").classList.remove("oculto"); }
+  vigilar();
+};
+
 $("b-reporte").onclick = () => { if (estado) pedirReporte(estado, estado.resultados.inicial, estado.resultados.verificacion, true); };
 actualizar().then(vivo);
 </script>

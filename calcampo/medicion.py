@@ -34,12 +34,10 @@ from .picos import NORMAL, Pico, detectar_picos, estimar_base, estimar_ruido
 AUTOMATICO = "automatico"  # tiempo y promedios calculados para cada grupo de picos (recomendado)
 MANUAL = "manual"  # un solo tiempo de integración y número de promedios, fijados por el usuario
 
-# Ajustes fijos de la adquisición: se usan cuentas crudas para que el centro de cada pico
-# no dependa de correcciones del equipo (en el SR2 la corrección de no linealidad deformaba los datos).
+# Ajuste fijo de la adquisición. Las correcciones del equipo (oscuro eléctrico, no linealidad,
+# boxcar) las elige el usuario antes de medir; por defecto van apagadas (cuentas crudas), porque el
+# centro de los picos no mejora con ellas y en el SR2 la de no linealidad deformaba los datos.
 AJUSTES_FIJOS = {
-    "correccion_no_linealidad": "desactivada",
-    "correccion_oscuro_electrico": "desactivada",
-    "boxcar": 0,
     "oscuro": "medido con la lámpara apagada o tapada, con el mismo tiempo y promedios de cada grupo",
 }
 
@@ -47,6 +45,9 @@ AJUSTES_FIJOS = {
 @dataclass
 class ConfigMedicion:
     modo: str = AUTOMATICO
+    correccion_oscuro_electrico: bool = False  # corrección del equipo con píxeles ópticamente negros
+    correccion_no_linealidad: bool = False  # corrección del equipo con su polinomio de no linealidad
+    boxcar: int = 0  # suavizado del equipo: promedia 2n+1 píxeles (ensancha los picos)
     tiempo_manual_ms: float = 100.0  # solo en modo manual
     promedios_manual: int = 10  # solo en modo manual
     nivel_objetivo: float = 0.70  # fracción de la escala útil para la cima del pico
@@ -73,8 +74,10 @@ LIMITES = {
     "tiempo_max_us": (1, 60_000_000, "Tiempo de integración máximo", "µs"),
     "factor_agrupacion": (1.0, 10, "Factor para agrupar picos", ""),
     "snr_minimo": (3, 100, "SNR mínima para detectar un pico", ""),
+    "boxcar": (0, 50, "Boxcar", "píxeles"),
 }
-ENTEROS = {"promedios_manual", "promedios_max", "tiempo_max_us"}
+ENTEROS = {"promedios_manual", "promedios_max", "tiempo_max_us", "boxcar"}
+BOOLEANOS = {"correccion_oscuro_electrico", "correccion_no_linealidad"}
 
 
 def recomendada(info=None) -> ConfigMedicion:
@@ -104,6 +107,11 @@ def config_desde_dict(datos: dict, base: ConfigMedicion, info=None) -> ConfigMed
             if valor not in (AUTOMATICO, MANUAL):
                 raise ValueError("El modo debe ser automático o manual")
             nueva.modo = valor
+            continue
+        if clave in BOOLEANOS:
+            if isinstance(valor, str):
+                valor = valor.strip().lower() in ("1", "true", "si", "sí", "on", "activada")
+            setattr(nueva, clave, bool(valor))
             continue
         if clave not in LIMITES:
             continue

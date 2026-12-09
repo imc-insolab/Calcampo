@@ -47,6 +47,16 @@ class Equipo:
     def cerrar(self) -> None:
         pass
 
+    # Correcciones del propio equipo: el usuario las elige antes de medir (por defecto, apagadas).
+    correcciones = {"oscuro_electrico": False, "no_linealidad": False, "boxcar": 0}
+
+    def aplicar_correcciones(self, oscuro_electrico: bool, no_linealidad: bool, boxcar: int) -> dict:
+        """Activa o desactiva las correcciones del equipo. Devuelve lo que quedó aplicado
+        (None si el equipo no admite esa corrección) y una lista de avisos."""
+        self.correcciones = {"oscuro_electrico": bool(oscuro_electrico), "no_linealidad": bool(no_linealidad),
+                             "boxcar": int(boxcar)}
+        return {"aplicadas": dict(self.correcciones), "avisos": []}
+
     def temperatura_c(self) -> float | None:
         """Temperatura del equipo, si la informa."""
         return None
@@ -66,13 +76,22 @@ class EspectroInvalido(RuntimeError):
     pass
 
 
-def validar_crudo(y: np.ndarray, saturacion: float) -> None:
-    """Un espectro crudo debe estar entre 0 y la saturación del detector."""
-    margen = 0.01 * saturacion
-    if y.min() < -margen or y.max() > saturacion + margen:
+def validar_crudo(y: np.ndarray, saturacion: float, correcciones: dict | None = None) -> None:
+    """Un espectro crudo debe estar entre 0 y la saturación del detector.
+
+    Con la resta de oscuro eléctrico se admiten valores algo negativos, y con la corrección de
+    no linealidad algo por encima de la saturación; valores muy fuera de eso indican que la
+    corrección del equipo está deformando los datos (pasó con el SR2)."""
+    c = correcciones or {}
+    abajo = (0.10 if c.get("oscuro_electrico") else 0.01) * saturacion
+    arriba = (1.0 if c.get("no_linealidad") else 0.01) * saturacion
+    if y.min() < -abajo or y.max() > saturacion + arriba:
+        activas = [n for n, k in (("oscuro eléctrico", "oscuro_electrico"), ("no linealidad", "no_linealidad")) if c.get(k)]
         raise EspectroInvalido(
             f"El equipo entregó valores fuera de rango ({y.min():.0f} a {y.max():.0f}; se esperaba "
-            f"0 a {saturacion:.0f}). Revise que no haya correcciones activas en el equipo."
+            f"0 a {saturacion:.0f}). "
+            + (f"Está activa la corrección de {' y de '.join(activas)}: desactívela y repita."
+               if activas else "Revise que no haya correcciones activas en el equipo.")
         )
 
 
@@ -156,13 +175,11 @@ class EquipoOceanDirect(Equipo):
             except (self._error, AttributeError):
                 return defecto
 
-        # Se trabaja con cuentas crudas: el programa hace su propia resta de
-        # oscuro, y la corrección de no linealidad no mejora los centros de los
-        # picos y, si los coeficientes guardados en el equipo están mal,
-        # deforma el espectro (valores negativos o que divergen).
-        opcional(lambda: d.set_nonlinearity_correction_usage(False), None)
-        opcional(lambda: d.set_electric_dark_correction_usage(False), None)
-        opcional(lambda: d.set_boxcar_width(0), None)
+        # Por defecto se trabaja con cuentas crudas: el programa hace su propia resta de
+        # oscuro, y la corrección de no linealidad no mejora los centros de los picos y, si
+        # los coeficientes guardados en el equipo están mal, deforma el espectro (valores
+        # negativos o que divergen). El usuario puede activarlas antes de medir.
+        self.aplicar_correcciones(False, False, 0)
 
         return InfoEquipo(
             numero_serie=d.get_serial_number(),
@@ -177,13 +194,31 @@ class EquipoOceanDirect(Equipo):
             avisos=tuple(avisos),
         )
 
+    def aplicar_correcciones(self, oscuro_electrico: bool, no_linealidad: bool, boxcar: int) -> dict:
+        d = self._dispositivo
+        aplicadas, avisos = {}, []
+        for clave, nombre, pedido, poner in (
+            ("oscuro_electrico", "corrección de oscuro eléctrico", bool(oscuro_electrico), "set_electric_dark_correction_usage"),
+            ("no_linealidad", "corrección de no linealidad", bool(no_linealidad), "set_nonlinearity_correction_usage"),
+            ("boxcar", "boxcar", int(boxcar), "set_boxcar_width"),
+        ):
+            try:
+                getattr(d, poner)(pedido)
+                aplicadas[clave] = pedido
+            except (self._error, AttributeError):
+                aplicadas[clave] = None
+                if pedido:  # solo importa si se pidió activarla
+                    avisos.append(f"El equipo no admite cambiar la {nombre}: se mide sin ella.")
+        self.correcciones = {k: (int(v or 0) if k == "boxcar" else bool(v)) for k, v in aplicadas.items()}
+        return {"aplicadas": aplicadas, "avisos": avisos}
+
     def configurar(self, tiempo_us: int, promedios: int) -> None:
         self._dispositivo.set_integration_time(int(tiempo_us))
         self._dispositivo.set_scans_to_average(int(promedios))
 
     def adquirir(self) -> np.ndarray:
         y = np.asarray(self._dispositivo.get_formatted_spectrum(), float)
-        validar_crudo(y, self.info.saturacion)
+        validar_crudo(y, self.info.saturacion, self.correcciones)
         return y
 
     def temperatura_c(self) -> float | None:
@@ -289,4 +324,10 @@ class EquipoSimulado(Equipo):
             ruido = np.sqrt(self._ruido**2 + np.maximum(senal, 0) * 0.5)  # lectura + disparo
             lectura = lectura + self._rng.normal(0, 1, len(suma)) * ruido
             suma += np.clip(lectura, 0, self._saturacion)
-        return suma / self._promedios
+        y = suma / self._promedios
+        if self.correcciones.get("oscuro_electrico"):
+            y = y - self._oscuro  # resta el nivel de oscuro, como los píxeles ópticamente negros
+        if self.correcciones.get("boxcar"):
+            ancho = 2 * int(self.correcciones["boxcar"]) + 1  # boxcar n: promedia 2n+1 píxeles
+            y = np.convolve(y, np.ones(ancho) / ancho, mode="same")
+        return y
