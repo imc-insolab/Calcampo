@@ -6,3 +6,4 @@ reportes/
 calcampo_ajustes.json
 build/
 dist/
+.venv/

@@ -100,7 +100,20 @@ grabarlos en OceanView) → liberar equipo, grabar coeficientes, releer →
 medición de verificación. Se registran la fibra, la ranura, las horas de la
 lámpara y la temperatura.
 
-## Ejecutable de Windows (Calcampo.exe)
+## Uso en Windows (recomendado: sin .exe)
+
+Calcampo corre con el Python oficial (firmado por la Python Software Foundation), así que los
+antivirus no lo bloquean como a un .exe nuevo, y siempre ejecuta una versión que está en GitHub.
+
+- **Calcampo** (acceso directo → `windows\Iniciar Calcampo.cmd`): arranca la app y abre el
+  navegador; la ventana muestra las direcciones para el celular. Al cerrarla se detiene.
+- **Actualizar Calcampo** (→ `windows\Actualizar Calcampo.cmd`): `git pull` y pruebas.
+- Crear los accesos directos: `powershell -ExecutionPolicy Bypass -File windows\crear_accesos.ps1`.
+- Computador nuevo: `windows\instalar.ps1` instala Git y uv (que trae su propio Python), clona el
+  repositorio, prepara `.venv` con las dependencias, corre las pruebas y crea los accesos directos.
+  Hace falta el SDK OceanDirect de Ocean para usar el espectrómetro.
+
+## Ejecutable de Windows (Calcampo.exe, opcional)
 
 GitHub Actions genera `Calcampo.exe` en cada cambio (flujo *Ejecutable de Windows*, artefacto
 `Calcampo-<commit>`): corre las pruebas, arma el .exe con PyInstaller (`calcampo.spec`) y lo prueba
