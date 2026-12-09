@@ -116,6 +116,8 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])
                     sesion.configurar(datos.get("factor_tolerancia"), datos.get("resolucion_esperada_nm"),
                                       datos.get("condiciones"))
+                elif ruta == "/api/adquisicion":
+                    sesion.configurar_adquisicion(datos.get("config"), bool(datos.get("recomendada")))
                 elif ruta == "/api/lampara":
                     sesion.medir_lampara()
                 elif ruta == "/api/oscuro":

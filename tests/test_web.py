@@ -180,3 +180,36 @@ def test_carpeta_del_reporte(servidor, tmp_path):
         llamar(base, "/api/configurar", {"carpeta_reportes": str(archivo / "no_es_carpeta")})
     with pytest.raises(urllib.error.HTTPError):
         llamar(base, "/api/configurar", {"carpeta_reportes": "  "})
+
+
+def test_parametros_de_adquisicion(servidor, tmp_path):
+    base, sesion = servidor
+    sesion.carpeta_reportes = tmp_path
+    e = llamar(base, "/api/conectar", {"simulado": True})
+    adq = e["adquisicion"]
+    assert adq["es_recomendada"] and adq["config"]["modo"] == "automatico"
+    # Valores fuera de rango se rechazan con un mensaje
+    with pytest.raises(urllib.error.HTTPError):
+        llamar(base, "/api/adquisicion", {"config": {"nivel_objetivo": 1.5}})
+    # Modo manual
+    e = llamar(base, "/api/adquisicion", {"config": {"modo": "manual", "tiempo_manual_ms": 20, "promedios_manual": 3}})
+    assert not e["adquisicion"]["es_recomendada"] and e["adquisicion"]["config"]["tiempo_manual_ms"] == 20
+    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/oscuro", {}); e = esperar(base)
+    r = e["resultados"]["inicial"]
+    assert [(g["tiempo_us"], g["promedios"]) for g in r["grupos"]] == [(20000, 3)]
+    assert r["adquisicion"]["config"]["modo"] == "manual" and not r["adquisicion"]["es_recomendada"]
+    html = urllib.request.urlopen(base + "/reporte").read().decode()
+    assert "Parámetros de adquisición" in html and "modificada por el usuario" in html and "Tiempo de integración *" in html
+    # Volver a los recomendados
+    e = llamar(base, "/api/adquisicion", {"recomendada": True})
+    assert e["adquisicion"]["es_recomendada"]
+
+
+def test_cambiar_parametros_despues_de_la_lampara_obliga_a_repetirla(servidor):
+    base, sesion = servidor
+    llamar(base, "/api/conectar", {"simulado": True})
+    llamar(base, "/api/lampara", {}); e = esperar(base)
+    assert e["etapa"] == "listo_oscuro"
+    e = llamar(base, "/api/adquisicion", {"config": {"snr_objetivo": 200}})
+    assert e["etapa"] == "listo_lampara"

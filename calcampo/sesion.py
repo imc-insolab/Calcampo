@@ -24,6 +24,7 @@ import numpy as np
 from .calibracion import Configuracion, Resultado
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from . import reporte
+from . import medicion as med
 from .medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
 
 # Etapas
@@ -102,6 +103,8 @@ class Sesion:
         self.espectros: dict[str, dict] = {}
         self.config = Configuracion()
         self.config_medicion = ConfigMedicion()
+        self._serie_config: str | None = None  # equipo para el que vale config_medicion
+        self._config_plan = self.config_medicion  # la usada en la medición en curso
         # Condiciones de la medición (Ocean atribuye la deriva al tiempo y al ambiente)
         self.condiciones = {"fibra": "", "ranura": "", "horas_lampara": None, "temperatura_ambiente_c": None,
                             "responsable": "", "observaciones": ""}
@@ -174,6 +177,7 @@ class Sesion:
                 "factor_tolerancia": self.config.factor_tolerancia,
                 "resolucion_esperada_nm": self.config.resolucion_esperada_nm,
             },
+            "adquisicion": self._adquisicion(info),
             "condiciones": self.condiciones,
             "resultados": self.resultados,
             "coeficientes_cambiados": self._coeficientes_cambiados(),
@@ -265,6 +269,32 @@ class Sesion:
                         pass
         return carpeta
 
+    # -- parámetros de adquisición ----------------------------------------
+    def _adquisicion(self, info) -> dict:
+        reco = med.recomendada(info)
+        return {
+            "config": med.config_a_dict(self.config_medicion),
+            "recomendada": med.config_a_dict(reco),
+            "es_recomendada": med.config_a_dict(self.config_medicion) == med.config_a_dict(reco),
+            "fijos": med.AJUSTES_FIJOS,
+            "tiempo_equipo_ms": None if info is None else [info.tiempo_min_us / 1000, info.tiempo_max_us / 1000],
+        }
+
+    def configurar_adquisicion(self, datos: dict | None = None, recomendada: bool = False):
+        """Cambia los parámetros de adquisición (o vuelve a los recomendados para el equipo)."""
+        with self._candado:
+            self._exigir_libre()
+            info = self.equipo.info if self.equipo else None
+            if recomendada:
+                self.config_medicion = med.recomendada(info)
+            else:
+                self.config_medicion = med.config_desde_dict(datos or {}, self.config_medicion, info)
+            self._serie_config = None if info is None else info.numero_serie
+            if self.etapa == LISTO_OSCURO:  # la lámpara se midió con los parámetros anteriores
+                self.plan = None
+                self.etapa = LISTO_LAMPARA
+                self.mensaje = "Parámetros de adquisición cambiados: mida de nuevo la lámpara."
+
     def _resolucion(self, info) -> dict:
         """Resolución del equipo: la medida con la lámpara y, mientras tanto, el límite por píxeles."""
         lam = info.longitudes_onda
@@ -343,6 +373,11 @@ class Sesion:
                 return
             self.simulado = simulado
             self.error = None
+            # Por defecto, la configuración recomendada para este equipo; se conserva la del usuario
+            # si se reconecta el mismo equipo (por ejemplo, al releer los coeficientes).
+            if self._serie_config != self.equipo.info.numero_serie:
+                self.config_medicion = med.recomendada(self.equipo.info)
+                self._serie_config = self.equipo.info.numero_serie
             self.etapa = LISTO_LAMPARA
             self.mensaje = "Encienda la lámpara Hg-Ar, conecte la fibra y espere al menos 5 minutos a que se caliente y estabilice."
 
@@ -441,7 +476,8 @@ class Sesion:
             self._hilo.join()
 
     def _tarea_lampara(self):
-        plan = planificar(self.equipo, self.config_medicion)
+        self._config_plan = ConfigMedicion(**med.config_a_dict(self.config_medicion))
+        plan = planificar(self.equipo, self._config_plan)
         if not plan.grupos:
             self.plan = None
             self.resultados[self.tipo] = {
@@ -453,7 +489,7 @@ class Sesion:
             self.etapa = LISTO_LAMPARA
             self.mensaje = "No se pudo medir: revise los mensajes y repita."
             return
-        medir_lampara(self.equipo, plan, self.config_medicion)
+        medir_lampara(self.equipo, plan, self._config_plan)
         self.plan = plan
         self.etapa = LISTO_OSCURO
         self.mensaje = "Lámpara medida. Apague o tape la lámpara (sin desconectar la fibra) y mida el oscuro."
@@ -466,12 +502,18 @@ class Sesion:
         finally:
             if self.simulado:
                 self.equipo.lampara_encendida = True
-        medicion = combinar(self.equipo, self.plan, self.config_medicion)
+        medicion = combinar(self.equipo, self.plan, self._config_plan)
         resultado = analizar_medicion(medicion, self.config)
         self._registrar_resolucion(resultado)
         datos = resultado_a_dict(resultado)
         datos["fecha"] = datetime.now().isoformat(timespec="seconds")
         datos["grupos"] = medicion.espectro.metadatos["grupos"]
+        reco = med.config_a_dict(med.recomendada(self.equipo.info))
+        usada = med.config_a_dict(self._config_plan)
+        datos["adquisicion"] = dict(config=usada, recomendada=reco, es_recomendada=usada == reco,
+                                    fijos=med.AJUSTES_FIJOS,
+                                    exploracion_ms=self.plan.exploracion_tiempo_us / 1000,
+                                    tiempo_total_s=round(sum(g["tiempo_us"] * g["promedios"] for g in datos["grupos"]) / 1e6, 2))
         datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())
         self.resultados[self.tipo] = datos
         self.espectros[self.tipo] = self._espectro_para_grafico(medicion)

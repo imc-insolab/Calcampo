@@ -21,7 +21,7 @@ usuario atenúe la luz; el análisis lo estimará desde sus flancos o lo excluir
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 import numpy as np
 
@@ -31,8 +31,24 @@ from . import diagnostico
 from .picos import NORMAL, Pico, detectar_picos, estimar_base, estimar_ruido
 
 
+AUTOMATICO = "automatico"  # tiempo y promedios calculados para cada grupo de picos (recomendado)
+MANUAL = "manual"  # un solo tiempo de integración y número de promedios, fijados por el usuario
+
+# Ajustes fijos de la adquisición: se usan cuentas crudas para que el centro de cada pico
+# no dependa de correcciones del equipo (en el SR2 la corrección de no linealidad deformaba los datos).
+AJUSTES_FIJOS = {
+    "correccion_no_linealidad": "desactivada",
+    "correccion_oscuro_electrico": "desactivada",
+    "boxcar": 0,
+    "oscuro": "medido con la lámpara apagada o tapada, con el mismo tiempo y promedios de cada grupo",
+}
+
+
 @dataclass
 class ConfigMedicion:
+    modo: str = AUTOMATICO
+    tiempo_manual_ms: float = 100.0  # solo en modo manual
+    promedios_manual: int = 10  # solo en modo manual
     nivel_objetivo: float = 0.70  # fracción de la escala útil para la cima del pico
     nivel_maximo: float = 0.90  # por encima de esto se considera riesgo de saturar
     nivel_minimo: float = 0.30  # por debajo, el pico se considera débil
@@ -44,6 +60,70 @@ class ConfigMedicion:
     factor_agrupacion: float = 1.5  # picos con tiempos dentro de este factor se miden juntos
     factor_exploracion_larga: float = 30.0  # segunda exploración, más larga, para hallar picos débiles
     snr_minimo: float = 10.0
+
+
+# Límites aceptados para cada parámetro editable: (mínimo, máximo, descripción, unidad)
+LIMITES = {
+    "tiempo_manual_ms": (0.001, 60_000, "Tiempo de integración (modo manual)", "ms"),
+    "promedios_manual": (1, 1000, "Promedios (modo manual)", ""),
+    "nivel_objetivo": (0.2, 0.95, "Nivel objetivo de la cima del pico", "fracción de la escala"),
+    "snr_objetivo": (10, 5000, "Relación señal/ruido buscada", ""),
+    "promedios_max": (1, 1000, "Promedios máximos", ""),
+    "tiempo_max_grupo_s": (0.1, 120, "Tiempo máximo de adquisición por grupo", "s"),
+    "tiempo_max_us": (1, 60_000_000, "Tiempo de integración máximo", "µs"),
+    "factor_agrupacion": (1.0, 10, "Factor para agrupar picos", ""),
+    "snr_minimo": (3, 100, "SNR mínima para detectar un pico", ""),
+}
+ENTEROS = {"promedios_manual", "promedios_max", "tiempo_max_us"}
+
+
+def recomendada(info=None) -> ConfigMedicion:
+    """Configuración recomendada para el espectrómetro conectado (valores por defecto).
+
+    Modo automático, con los topes ajustados al rango de tiempos de integración del equipo."""
+    cfg = ConfigMedicion()
+    if info is not None:
+        cfg.tiempo_max_us = int(min(cfg.tiempo_max_us, info.tiempo_max_us))
+        cfg.tiempo_exploracion_us = int(min(max(cfg.tiempo_exploracion_us, info.tiempo_min_us), cfg.tiempo_max_us))
+        cfg.tiempo_manual_ms = cfg.tiempo_exploracion_us / 1000
+    return cfg
+
+
+def config_a_dict(cfg: ConfigMedicion) -> dict:
+    return asdict(cfg)
+
+
+def config_desde_dict(datos: dict, base: ConfigMedicion, info=None) -> ConfigMedicion:
+    """Nueva configuración a partir de `base` con los valores de `datos`, validados."""
+    nueva = ConfigMedicion(**asdict(base))
+    nombres = {f.name for f in fields(ConfigMedicion)}
+    for clave, valor in (datos or {}).items():
+        if clave not in nombres or valor is None or valor == "":
+            continue
+        if clave == "modo":
+            if valor not in (AUTOMATICO, MANUAL):
+                raise ValueError("El modo debe ser automático o manual")
+            nueva.modo = valor
+            continue
+        if clave not in LIMITES:
+            continue
+        minimo, maximo, nombre, unidad = LIMITES[clave]
+        try:
+            numero = float(valor)
+        except (TypeError, ValueError):
+            raise ValueError(f"{nombre}: escriba un número") from None
+        if not math.isfinite(numero) or not minimo <= numero <= maximo:
+            raise ValueError(f"{nombre}: debe estar entre {minimo:g} y {maximo:g} {unidad}".rstrip())
+        setattr(nueva, clave, int(round(numero)) if clave in ENTEROS else numero)
+    if info is not None:
+        t_us = nueva.tiempo_manual_ms * 1000
+        if nueva.modo == MANUAL and not info.tiempo_min_us <= t_us <= info.tiempo_max_us:
+            raise ValueError(f"El tiempo de integración debe estar entre {info.tiempo_min_us / 1000:g} y "
+                             f"{info.tiempo_max_us / 1000:g} ms para este equipo")
+        nueva.tiempo_max_us = int(min(nueva.tiempo_max_us, info.tiempo_max_us))
+    if nueva.nivel_objetivo >= nueva.nivel_maximo:
+        raise ValueError(f"El nivel objetivo debe ser menor que {nueva.nivel_maximo:.0%} de la escala")
+    return nueva
 
 
 @dataclass
@@ -120,9 +200,34 @@ def explorar(equipo: Equipo, cfg: ConfigMedicion) -> tuple[int, np.ndarray]:
     return t, y
 
 
+def planificar_manual(equipo: Equipo, cfg: ConfigMedicion) -> PlanMedicion:
+    """Modo manual: un solo grupo con el tiempo y los promedios que fijó el usuario."""
+    info = equipo.info
+    t = _redondear_tiempo(cfg.tiempo_manual_ms * 1000, equipo, info.tiempo_max_us)
+    n = int(cfg.promedios_manual)
+    avisos: list[str] = []
+    y0 = _medir(equipo, t)
+    hallazgos = diagnostico.revisar_luz(y0, info.saturacion, restado_oscuro=False)
+    if any(h.gravedad == diagnostico.ERROR for h in hallazgos):
+        return PlanMedicion(t, y0, [], avisos + [h.mensaje for h in hallazgos], hallazgos)
+    picos = detectar_picos(y0, info.saturacion, cfg.snr_minimo)
+    if not picos:
+        avisos.append("No se detectaron picos con el tiempo de integración elegido: auméntelo o use el modo automático.")
+        return PlanMedicion(t, y0, [], avisos, hallazgos)
+    saturados = sum(p.estado != NORMAL for p in picos)
+    if saturados:
+        avisos.append(f"Modo manual: {saturados} pico(s) saturan con {t / 1000:g} ms; se estiman desde los flancos "
+                      "o se excluyen. Reduzca el tiempo de integración o use el modo automático.")
+    hallazgos += diagnostico.revisar_calentamiento(y0, _medir(equipo, t), info.saturacion)
+    avisos += [h.mensaje for h in hallazgos if h.codigo == "lampara_calentando"]
+    return PlanMedicion(t, y0, [Grupo(t, n, [p.pixel for p in picos])], avisos, hallazgos)
+
+
 def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicion:
     """Exploración y cálculo de tiempo y promedios por pico (lámpara encendida)."""
     cfg = cfg or ConfigMedicion()
+    if cfg.modo == MANUAL:
+        return planificar_manual(equipo, cfg)
     info = equipo.info
     tope = min(cfg.tiempo_max_us, info.tiempo_max_us)
     avisos: list[str] = []
@@ -215,6 +320,9 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
     sat = equipo.info.saturacion
     tope = min(cfg.tiempo_max_us, equipo.info.tiempo_max_us)
     for g in plan.grupos:
+        if cfg.modo == MANUAL:  # el usuario fijó los parámetros: no se cambian
+            g.lampara, g.oscuro = _medir(equipo, g.tiempo_us, g.promedios), None
+            continue
         for _ in range(4):
             y = _medir(equipo, g.tiempo_us, g.promedios)
             cimas = [y[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos]
@@ -231,6 +339,11 @@ def medir_oscuro(equipo: Equipo, plan: PlanMedicion) -> None:
     """Mide el oscuro de cada grupo (lámpara apagada o tapada)."""
     for g in plan.grupos:
         g.oscuro = _medir(equipo, g.tiempo_us, g.promedios)
+
+
+def _cima_grupo(g: Grupo) -> float:
+    """Cuentas máximas (lámpara, sin restar oscuro) en los picos que se miden en este grupo."""
+    return float(max(g.lampara[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos))
 
 
 def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> Medicion:
@@ -270,7 +383,9 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
         metadatos={
             "modelo": info.modelo,
             "grupos": [
-                {"tiempo_us": g.tiempo_us, "promedios": g.promedios, "picos": len(g.pixeles_picos)}
+                {"tiempo_us": g.tiempo_us, "promedios": g.promedios, "picos": len(g.pixeles_picos),
+                 "reintentos": g.reintentos,
+                 "maximo_lampara": _cima_grupo(g), "saturacion": float(info.saturacion)}
                 for g in plan.grupos
             ],
         },

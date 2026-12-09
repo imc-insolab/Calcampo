@@ -81,14 +81,84 @@ def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
     return f'<table class="datos">{cab}{"".join(filas)}</table>'
 
 
+# Parámetros editables que se muestran en el reporte: (clave, nombre, formato del valor)
+PARAMETROS_AUTO = [
+    ("nivel_objetivo", "Nivel objetivo de la cima del pico", lambda v: f"{v * 100:.0f} % de la escala"),
+    ("snr_objetivo", "Relación señal/ruido buscada", lambda v: f"{v:g}"),
+    ("promedios_max", "Promedios máximos", lambda v: f"{v:g}"),
+    ("tiempo_max_grupo_s", "Tiempo máximo de adquisición por grupo", lambda v: f"{v:g} s"),
+    ("tiempo_max_us", "Tiempo de integración máximo", lambda v: f"{v / 1000:g} ms"),
+    ("factor_agrupacion", "Factor para agrupar picos de tiempos parecidos", lambda v: f"{v:g}"),
+    ("snr_minimo", "SNR mínima para detectar un pico", lambda v: f"{v:g}"),
+]
+PARAMETROS_MANUAL = [
+    ("tiempo_manual_ms", "Tiempo de integración", lambda v: f"{v:g} ms"),
+    ("promedios_manual", "Promedios", lambda v: f"{v:g}"),
+    ("snr_minimo", "SNR mínima para detectar un pico", lambda v: f"{v:g}"),
+]
+NOMBRES_FIJOS = {
+    "correccion_no_linealidad": "Corrección de no linealidad del equipo",
+    "correccion_oscuro_electrico": "Corrección de oscuro eléctrico",
+    "boxcar": "Suavizado boxcar (píxeles)",
+    "oscuro": "Oscuro",
+}
+
+
+def _tabla_adquisicion(r: dict) -> str:
+    """Parámetros de adquisición usados en una medición, frente a los recomendados."""
+    adq = r.get("adquisicion")
+    grupos = r.get("grupos") or []
+    if not adq and not grupos:
+        return ""
+    partes = ['<div class="junto"><h3>Parámetros de adquisición</h3>']
+    if adq:
+        usada, reco = adq["config"], adq["recomendada"]
+        manual = usada.get("modo") == "manual"
+        partes.append(
+            f'<p class="peq">Modo <b>{"manual (tiempo y promedios fijados por el usuario)" if manual else "automático (tiempo y promedios calculados por grupo de picos)"}</b> · '
+            + ("Configuración <b>recomendada</b> para este equipo." if adq.get("es_recomendada")
+               else "Configuración <b>modificada por el usuario</b>; los valores distintos de la recomendada van marcados con *.")
+            + "</p>")
+        filas = []
+        if usada.get("modo") != reco.get("modo"):
+            filas.append('<tr><td>Modo *</td><td>Manual</td><td>Automático</td></tr>')
+        for clave, nombre, fmt in (PARAMETROS_MANUAL if manual else PARAMETROS_AUTO):
+            distinto = usada.get(clave) != reco.get(clave)
+            filas.append(f"<tr><td>{e(nombre)}{' *' if distinto else ''}</td><td>{e(fmt(usada[clave]))}</td>"
+                         f"<td>{e(fmt(reco[clave]))}</td></tr>")
+        filas += [f"<tr><td>{e(NOMBRES_FIJOS.get(k, k))}</td><td colspan=\"2\" style=\"text-align:left\">{e(v)} (fijo)</td></tr>"
+                  for k, v in adq.get("fijos", {}).items()]
+        partes.append('<table class="datos"><tr><th>Parámetro</th><th>Usado</th><th>Recomendado</th></tr>'
+                      + "".join(filas) + "</table>")
+    if grupos:
+        filas = "".join(
+            f"<tr><td>{i}</td><td>{g['tiempo_us'] / 1000:g}</td><td>{g['promedios']}</td><td>{g['picos']}</td>"
+            f"<td>{n(100 * g['maximo_lampara'] / g['saturacion'], 0) + ' %' if g.get('saturacion') else '—'}</td>"
+            f"<td>{g.get('reintentos', 0)}</td></tr>"
+            for i, g in enumerate(grupos, 1))
+        partes.append('<table class="datos" style="margin-top:6px"><tr><th>Grupo</th><th>Tiempo de integración (ms)</th>'
+                      "<th>Promedios</th><th>Picos</th><th>Cima de sus picos (% saturación)</th><th>Reintentos</th></tr>"
+                      + filas + "</table>")
+        extra = []
+        if adq and adq.get("exploracion_ms") is not None:
+            extra.append(f"exploración inicial con {adq['exploracion_ms']:g} ms")
+        if adq and adq.get("tiempo_total_s") is not None:
+            extra.append(f"tiempo de adquisición de la lámpara {adq['tiempo_total_s']:g} s (igual para el oscuro)")
+        temp = (r.get("condiciones") or {}).get("temperatura_equipo_c")
+        if temp is not None:
+            extra.append(f"temperatura del detector {n(temp, 1)} °C")
+        if extra:
+            partes.append(f'<p class="peq">{e("; ".join(extra)).capitalize()}.</p>')
+    partes.append("</div>")
+    return "".join(partes)
+
+
 def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool) -> str:
     rotulo, frase, clase = VEREDICTOS.get(r["veredicto"], (r["veredicto"], "", "nc"))
     partes = [f"<h2>{e(titulo)}</h2>",
               f'<div class="veredicto {clase}"><b>{rotulo}</b> · {e(frase)}</div>']
     if r.get("fecha"):
-        partes.append(f'<p class="peq">Medición: {e(r["fecha"].replace("T", " "))}'
-                      + (" · Parámetros: " + ", ".join(f'{g["tiempo_us"] / 1000:g} ms × {g["promedios"]}' for g in r.get("grupos", []))
-                         if r.get("grupos") else "") + "</p>")
+        partes.append(f'<p class="peq">Medición: {e(r["fecha"].replace("T", " "))}</p>')
     if r["lineas"]:
         partes.append(
             '<table class="resumen"><tr>'
@@ -100,6 +170,7 @@ def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool
         )
         partes.append(grafico_svg(espectro, r["lineas"]))
         partes.append(_tabla_lineas(r, inicial and r.get("coeficientes_recomendados") is not None))
+    partes.append(_tabla_adquisicion(r))
     obs = [h["mensaje"] for h in r.get("hallazgos", [])] + list(r.get("avisos", []))
     if obs:
         partes.append("<h3>Observaciones</h3><ul class=\"peq\">" + "".join(f"<li>{e(o)}</li>" for o in obs) + "</ul>")
@@ -190,7 +261,8 @@ def generar_html(datos: dict) -> str:
 <section class="junto"><h2>Equipo y condiciones</h2><table class="equipo">{tabla_eq}</table></section>
 
 <section class="junto"><h2>Método</h2><p class="peq">
-Se midió una lámpara Hg-Ar con el tiempo de integración ajustado para cada grupo de picos (sin saturar), con resta de oscuro tomado con los mismos parámetros.
+Se midió una lámpara Hg-Ar en cuentas crudas, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
+para cada grupo de picos (cerca del nivel objetivo, sin saturar); los valores usados en cada medición están en «Parámetros de adquisición».
 El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó con la longitud de onda en aire de la base NIST Atomic Spectra Database
 (prioridad a las líneas prominentes de Hg-Ar que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
 Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).</p></section>

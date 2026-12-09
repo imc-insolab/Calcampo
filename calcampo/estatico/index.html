@@ -35,7 +35,7 @@
   .dato { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .92rem; }
   .dato dt { color: var(--suave); } .dato dd { margin: 0; font-variant-numeric: tabular-nums; }
   label { display: block; font-size: .9rem; color: var(--suave); margin-bottom: 8px; }
-  input[type=number], input[type=text], textarea { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
+  input[type=number], input[type=text], textarea, select { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
   .check { display: flex; align-items: center; gap: 8px; color: var(--texto); margin: 8px 0 12px; }
   .pasos { display: flex; gap: 6px; margin-bottom: 12px; }
   .pasos span { flex: 1; text-align: center; font-size: .78rem; padding: 6px 2px; border-radius: 8px; background: #eef1f4; color: var(--suave); }
@@ -132,6 +132,35 @@
     <p class="error oculto" id="error"></p>
     <button id="b-accion"></button>
     <p class="nota" id="grupos"></p>
+    <details id="adq" style="margin-top:10px">
+      <summary>Parámetros de adquisición: <span id="adq-resumen"></span></summary>
+      <p class="nota">Por defecto se usa la configuración recomendada para este equipo: modo automático, que ajusta el tiempo de integración y los promedios para cada grupo de picos sin saturar. Los valores usados quedan en el reporte.</p>
+      <label>Modo<select id="a-modo">
+        <option value="automatico">Automático (recomendado)</option>
+        <option value="manual">Manual: un tiempo y unos promedios fijos</option></select></label>
+      <div class="fila" id="a-manual">
+        <label>Tiempo de integración (ms)<input type="number" id="a-tiempo_manual_ms" step="any" min="0"></label>
+        <label>Promedios<input type="number" id="a-promedios_manual" step="1" min="1"></label>
+      </div>
+      <div class="fila" id="a-auto">
+        <label>Nivel objetivo de la cima (% de la escala)<input type="number" id="a-nivel_objetivo" step="1" min="20" max="95"></label>
+        <label>Relación señal/ruido buscada<input type="number" id="a-snr_objetivo" step="10" min="10"></label>
+        <label>Promedios máximos<input type="number" id="a-promedios_max" step="1" min="1"></label>
+        <label>Tiempo máximo por grupo (s)<input type="number" id="a-tiempo_max_grupo_s" step="any" min="0.1"></label>
+        <label>Tiempo de integración máximo (ms)<input type="number" id="a-tiempo_max_ms" step="any" min="0"></label>
+        <label>Factor para agrupar picos<input type="number" id="a-factor_agrupacion" step="0.1" min="1"></label>
+      </div>
+      <div class="fila">
+        <label>SNR mínima para detectar un pico<input type="number" id="a-snr_minimo" step="1" min="3"></label>
+      </div>
+      <p class="nota" id="a-equipo"></p>
+      <p class="nota">Fijos: cuentas crudas (sin corrección de no linealidad ni de oscuro eléctrico), boxcar 0 y oscuro medido con los mismos parámetros.</p>
+      <p class="error oculto" id="a-error"></p>
+      <div class="fila">
+        <button class="secundario" id="a-guardar">Guardar parámetros</button>
+        <button class="secundario" id="a-reco">Volver a los recomendados</button>
+      </div>
+    </details>
   </section>
 
   <section id="sec-vivo" class="oculto">
@@ -203,6 +232,7 @@ const VEREDICTOS = {
 const ESTADOS = { normal: "", saturado_estimado: "saturada (estimada)", saturado_descartado: "saturada (excluida)" };
 
 const fmt = (v, d = 3) => v == null ? "—" : Number(v).toFixed(d);
+const fmtG = v => v == null ? "—" : String(+Number(v).toPrecision(4));
 const fmtS = (v, d = 3) => v == null ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(d);
 const exp = v => v == null ? "—" : Number(v).toExponential(10);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -330,6 +360,8 @@ function pintar(e) {
     ? "Parámetros por grupo de picos: " + e.grupos.map(g => `${fmt(g.tiempo_ms, 1)} ms × ${g.promedios}`).join(" · ")
     : "";
 
+  if (e.adquisicion) pintarAdquisicion(e);
+
   // Resultados
   const ini = e.resultados.inicial, ver = e.resultados.verificacion;
   $("sec-inicial").classList.toggle("oculto", !ini);
@@ -344,6 +376,47 @@ function pintar(e) {
   pedirReporte(e, ini, ver);
   if (ini) $("reporte-info").textContent = `Reporte ${e.numero_reporte || ""}: ${ver ? "incluye la medición inicial y la de verificación" : "incluye la medición inicial; se completa al hacer la verificación"}. Guardado en ${e.ultimo_reporte || e.carpeta_reportes}.`;
 }
+
+// Parámetros de adquisición: se rellenan desde el servidor salvo mientras el usuario los edita.
+let adqEditando = false;
+function pintarAdquisicion(e) {
+  const a = e.adquisicion, c = a.config;
+  const manual = c.modo === "manual";
+  $("adq-resumen").textContent = (a.es_recomendada ? "recomendados" : "modificados")
+    + (manual ? ` · manual ${fmtG(c.tiempo_manual_ms)} ms × ${c.promedios_manual}` : " · automático");
+  if (a.tiempo_equipo_ms) $("a-equipo").textContent = `Este equipo admite tiempos de integración de ${fmtG(a.tiempo_equipo_ms[0])} a ${fmtG(a.tiempo_equipo_ms[1])} ms.`;
+  const bloqueado = e.etapa === "trabajando";
+  $("a-guardar").disabled = bloqueado; $("a-reco").disabled = bloqueado || a.es_recomendada;
+  if (adqEditando) return;
+  $("a-modo").value = c.modo;
+  const valores = { ...c, nivel_objetivo: Math.round(c.nivel_objetivo * 100), tiempo_max_ms: c.tiempo_max_us / 1000 };
+  for (const k of ["tiempo_manual_ms", "promedios_manual", "nivel_objetivo", "snr_objetivo", "promedios_max",
+                   "tiempo_max_grupo_s", "tiempo_max_ms", "factor_agrupacion", "snr_minimo"]) $("a-" + k).value = valores[k];
+  modoVisible();
+}
+function modoVisible() {
+  const manual = $("a-modo").value === "manual";
+  $("a-manual").classList.toggle("oculto", !manual);
+  $("a-auto").classList.toggle("oculto", manual);
+}
+document.querySelectorAll("#adq input, #adq select").forEach(el => el.addEventListener("input", () => { adqEditando = true; modoVisible(); }));
+async function guardarAdquisicion(cuerpo) {
+  try {
+    $("a-error").classList.add("oculto");
+    const e = await api("/api/adquisicion", cuerpo);
+    adqEditando = false; pintar(e);
+  } catch (err) { $("a-error").textContent = err.message; $("a-error").classList.remove("oculto"); }
+}
+$("a-guardar").onclick = () => {
+  const v = k => $("a-" + k).value;
+  guardarAdquisicion({ config: {
+    modo: v("modo"), tiempo_manual_ms: v("tiempo_manual_ms"), promedios_manual: v("promedios_manual"),
+    nivel_objetivo: v("nivel_objetivo") === "" ? "" : parseFloat(v("nivel_objetivo")) / 100,
+    snr_objetivo: v("snr_objetivo"), promedios_max: v("promedios_max"), tiempo_max_grupo_s: v("tiempo_max_grupo_s"),
+    tiempo_max_us: v("tiempo_max_ms") === "" ? "" : parseFloat(v("tiempo_max_ms")) * 1000,
+    factor_agrupacion: v("factor_agrupacion"), snr_minimo: v("snr_minimo") } });
+};
+$("a-reco").onclick = () => guardarAdquisicion({ recomendada: true });
 
 function pintarResultado(id, r, tipo, coefCambiados) {
   const clave = tipo + (r.fecha || "") + r.veredicto;
