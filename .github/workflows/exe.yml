@@ -67,7 +67,7 @@ jobs:
           $p = Start-Process $py -ArgumentList "-E","-s","-m","calcampo.web","--simulado","--puerto","8124" -WorkingDirectory prueba\Calcampo -PassThru
           Start-Sleep -Seconds 10
           Invoke-RestMethod -Method Post http://localhost:8124/api/conectar -Body '{"simulado": true}' -ContentType 'application/json' | Out-Null
-          Invoke-RestMethod -Method Post http://localhost:8124/api/lampara -Body '{}' -ContentType 'application/json' | Out-Null
+          Invoke-RestMethod -Method Post http://localhost:8124/api/lampara -Body '{"lampara": "Hg-Ar"}' -ContentType 'application/json' | Out-Null
           for ($i = 0; $i -lt 60; $i++) { $e = Invoke-RestMethod http://localhost:8124/api/estado; if ($e.etapa -ne "trabajando") { break }; Start-Sleep 1 }
           if ($e.etapa -ne "listo_oscuro") { throw "La medición simulada no terminó: $($e.etapa) $($e.error)" }
           Stop-Process $p
