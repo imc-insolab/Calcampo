@@ -238,7 +238,7 @@ def revisar_estabilidad(exploracion: np.ndarray, t_exploracion_us: int, lampara:
         return [Hallazgo(
             "lampara_inestable", ADVERTENCIA,
             f"La intensidad de la lámpara cambió un {cambio:+.0%} durante la medición: probablemente no "
-            "estaba estabilizada. Déjela encendida 5 minutos y repita.",
+            "estaba estabilizada. Déjela encendida unos 5 minutos y repita.",
         )]
     return []
 
@@ -252,11 +252,13 @@ def revisar_resultado(resultado) -> list[Hallazgo]:
             f"Solo se pudieron usar {len(evaluadas)} líneas: la verificación es poco representativa.",
         ))
     r2 = getattr(resultado, "r2", None)
+    # Umbral de Calcampo: Ocean solo pide R² «muy cercano a 1» (ver fundamentos.py).
     if r2 is not None and len([c for c in resultado.comparaciones if c.usada_en_ajuste]) >= 4 and r2 < 0.9999:
         hallazgos.append(Hallazgo(
             "r2_bajo", ADVERTENCIA,
-            f"El ajuste tiene R² = {r2:.6f}, lejos de 1: probablemente una línea quedó mal asignada "
-            "(criterio de Ocean). Revise la tabla de desviaciones.",
+            f"El ajuste tiene R² = {r2:.6f}, por debajo de 0,9999: probablemente una línea quedó "
+            "mal asignada (Ocean pide R² muy cercano a 1; el umbral 0,9999 es de Calcampo). Revise la tabla "
+            "de desviaciones.",
         ))
     if evaluadas:
         mediana = float(np.median([abs(c.desviacion_nm) for c in evaluadas]))
@@ -299,8 +301,9 @@ def revisar_calentamiento(antes: np.ndarray, despues: np.ndarray, saturacion: fl
                           umbral: float = 0.05) -> list[Hallazgo]:
     """Compara dos lecturas iguales tomadas al inicio y al final de la exploración.
 
-    Ocean indica ~1 minuto de estabilización para una HG-1; si la intensidad
-    de los picos aún cambia, la lámpara se está calentando.
+    Ocean indica ~1 minuto de estabilización para una HG-1 y Newport ~2 minutos
+    para que el mercurio domine en una Hg(Ar); si la intensidad de los picos aún
+    cambia, la lámpara se está calentando. El umbral (5 %) es criterio propio.
     """
     base_a, base_d = np.median(antes), np.median(despues)
     picos = [p for p in detectar_picos(antes, saturacion, snr_minimo=50) if p.estado == NORMAL]
@@ -316,6 +319,7 @@ def revisar_calentamiento(antes: np.ndarray, despues: np.ndarray, saturacion: fl
         return [Hallazgo(
             "lampara_calentando", ADVERTENCIA,
             f"La intensidad de la lámpara cambió un {cambio:+.0%} en pocos segundos: aún se está "
-            "calentando. Ocean recomienda esperar al menos 1 minuto; mejor 2 a 5.",
+            "calentando. Déjela encendida unos 5 minutos (Ocean indica ≈ 1 minuto para la HG-1; en otras "
+            "lámparas Hg-Ar el mercurio tarda ≈ 2 minutos en dominar) y repita.",
         )]
     return []

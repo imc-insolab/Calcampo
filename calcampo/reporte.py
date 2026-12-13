@@ -12,6 +12,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from .fundamentos import tabla_html as tabla_fundamentos
 from .lineas import LAMPARA_POR_DEFECTO, NOMBRES_LAMPARAS
 
 VEREDICTOS = {
@@ -528,6 +529,7 @@ def generar_html(datos: dict) -> str:
   .barra button {{ font: inherit; padding: 10px 14px; border: 0; border-radius: 8px; background: #0f3d5c; color: #fff; }}
   .junto {{ break-inside: avoid; }} h2, h3 {{ break-after: avoid; }} tr, .graf, .resumen {{ break-inside: avoid; }}
   @media print {{ .barra {{ display: none; }} body {{ padding: 0; }} }}
+table.fundamentos{{border-collapse:collapse;width:100%;font-size:9.5px}} .fundamentos td,.fundamentos th{{border:1px solid #ccd;padding:3px;vertical-align:top}} .fundamentos .fuente{{color:#556;margin-top:2px}} .fundamentos a{{color:inherit}}
 </style></head><body>
 <div class="barra"><button onclick="window.print()">Imprimir o guardar PDF</button></div>
 <div class="cab">
@@ -553,13 +555,15 @@ El orden de la corrección depende del número de líneas y de la fracción del 
 para no desviar la longitud de onda fuera del tramo con líneas. Solo el tramo calibrado (entre la primera y la última línea usada) está comprobado.
 La incertidumbre sigue la GUM (JCGM 100:2008): valor de la línea en NIST ASD (tipo B), repetibilidad del centro del pico en lecturas repetidas (tipo A, desviación estándar / √N),
 polinomio e interpolación entre líneas por validación dejando una fuera (tipo A) y muestreo del detector (0,05 píxel, rectangular, tipo B); U = 2·u (≈ 95 %).
-El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Conformidad: ILAC G8.</p></section>
+El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Conformidad: ILAC G8. El origen de cada valor y regla está en el anexo «Fundamentos técnicos».</p></section>
 
 {_nota_seleccion(datos, lecturas)}
 {_antes_y_despues(lecturas)}
 {f'<section class="junto">{coef}</section>' if coef else ""}
 {"".join(f"<section>{_bloque_resultado(_titulo_lectura(l, lecturas), l['resultado'], l.get('espectro'), l is lecturas[0])}</section>" for l in lecturas)}
 {f'<section><h2>Observaciones del responsable</h2><p>{e(cond.get("observaciones"))}</p></section>' if cond.get("observaciones") else ""}
+
+<section><h2>Anexo: fundamentos técnicos</h2><p class="peq">De dónde sale cada cálculo, valor y regla. «Criterio propio» es una decisión de ingeniería de Calcampo, declarada con su justificación.</p>{tabla_fundamentos()}</section>
 
 <div class="junto"><div class="firmas"><div>Realizado por: {e(cond.get("responsable") or "")}</div><div>Revisado por:</div><div>Fecha:</div></div>
 <p class="peq" style="margin-top:18px">Generado por Calcampo. Los residuos del ajuste no garantizan la exactitud a largo plazo: recalibre después de cambiar la ranura y, en equipos sin ranura, al cambiar o desatornillar la fibra.</p></div>

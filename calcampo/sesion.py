@@ -92,8 +92,8 @@ def resultado_a_dict(r: Resultado) -> dict:
     }
 
 
-MENSAJE_ENCENDER = ("Encienda la lámpara de calibración, conecte la fibra y espere al menos 5 minutos a que se "
-                    "caliente y estabilice. Al pulsar «Medir lámpara» se pregunta qué lámpara es.")
+MENSAJE_ENCENDER = ("Encienda la lámpara de calibración, conecte la fibra y espere unos 5 minutos a que se "
+                    "caliente y estabilice (Ocean indica ≈ 1 minuto para la HG-1; otras lámparas Hg-Ar tardan más). Al pulsar «Medir lámpara» se pregunta qué lámpara es.")
 
 
 class Sesion:
@@ -376,8 +376,8 @@ class Sesion:
         dispersion = float(abs(lam[-1] - lam[0]) / max(len(lam) - 1, 1))
         datos = {
             "dispersion_nm_px": dispersion,
-            # Con ~2,5 píxeles por FWHM como mínimo (muestreo de Nyquist), sin contar la ranura.
-            "limite_pixeles_nm": 2.5 * dispersion,
+            # Ocean: la línea más fina ocupa ≈ 3,0 píxeles (ranura de 5 µm); ver fundamentos.py.
+            "limite_pixeles_nm": 3.0 * dispersion,
             "medida": self.resoluciones.get(info.numero_serie),
         }
         return datos

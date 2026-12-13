@@ -54,7 +54,8 @@ class ConfigMedicion:
     boxcar: int = 0  # suavizado del equipo: promedia 2n+1 píxeles (ensancha los picos)
     tiempo_manual_ms: float = 100.0  # solo en modo manual
     promedios_manual: int = 10  # solo en modo manual
-    nivel_objetivo: float = 0.70  # fracción de la escala útil para la cima del pico
+    # Ocean recomienda llevar la señal al 80–90 % de la escala (ver fundamentos.py).
+    nivel_objetivo: float = 0.85  # fracción de la escala útil para la cima del pico
     nivel_maximo: float = 0.90  # por encima de esto se considera riesgo de saturar
     nivel_minimo: float = 0.30  # por debajo, el pico se considera débil
     snr_objetivo: float = 300.0  # SNR que se busca con los promedios

@@ -33,13 +33,14 @@ ORDEN_MAXIMO = 3  # los equipos Ocean usan un polinomio de orden 3
 # Orden máximo de la corrección según la fracción del detector que cubren las
 # líneas usadas: (cobertura mínima, orden). Con poca cobertura una corrección
 # cúbica se ajusta bien dentro del tramo pero se dispara fuera de él.
+# Criterio propio, elegido con simulación (ver fundamentos.py).
 ORDEN_POR_COBERTURA = ((0.70, 3), (0.50, 2), (0.0, 1))
 PUNTOS_CURVA_CAMBIO = 300
 
 # Incertidumbre (ver `estimar_incertidumbre`)
-K_COBERTURA = 2.0  # U = k · u, ≈ 95 %
+K_COBERTURA = 2.0  # U = k · u, ≈ 95 % (GUM 6.2–6.3)
 U_REF_POR_DEFECTO = 0.001  # nm, si NIST no da la incertidumbre de la línea (conservador)
-FRACCION_MUESTREO = 0.05  # límite práctico del centro subpíxel, en píxeles (semiancho, rectangular)
+FRACCION_MUESTREO = 0.05  # semiancho en píxeles, rectangular u = a/√3 (GUM 4.3.7); el valor es criterio propio
 REPETICIONES_TABLA = (1, 2, 3, 5, 10, 20)
 BANDA_GUARDA = "banda_guarda"  # conforme si |desviación| + U ≤ tolerancia (ILAC G8)
 SIMPLE = "simple"  # conforme si |desviación| ≤ tolerancia; la U es solo informativa
@@ -51,7 +52,7 @@ REGLAS_DECISION = {
 
 @dataclass
 class Configuracion:
-    factor_tolerancia: float = 0.5  # tolerancia = factor × resolución (FWHM)
+    factor_tolerancia: float = 0.5  # tolerancia = factor × resolución (FWHM); criterio propio, ver fundamentos.py
     resolucion_esperada_nm: float | None = None  # de la hoja de datos o del usuario
     radio_busqueda_nm: float | None = None  # None: max(1 nm, 3 × resolución)
     snr_minimo: float = 10.0

@@ -327,3 +327,18 @@ def test_elegir_lecturas_del_reporte(servidor, tmp_path):
     # Todas otra vez
     e = llamar(base, "/api/lecturas_reporte", {"lecturas": [1, 2, 3]})
     assert e["seleccion"] is None
+
+
+def test_fundamentos_documentados():
+    from pathlib import Path
+
+    from calcampo import fundamentos
+
+    raiz = Path(__file__).resolve().parent.parent
+    assert (raiz / "docs" / "fundamentos-tecnicos.md").read_text(encoding="utf-8") == fundamentos.markdown(), \
+        "Regenere docs/fundamentos-tecnicos.md con: python -m calcampo.fundamentos"
+    for f in fundamentos.FUNDAMENTOS:
+        assert f.tipo in fundamentos.TIPOS
+        assert all(c in fundamentos.FUENTES for c in f.fuentes)
+        assert f.tipo == "criterio" or f.tipo == "matematica" or f.fuentes, f.tema
+    assert "Fundamentos técnicos" in fundamentos.pagina_html()
