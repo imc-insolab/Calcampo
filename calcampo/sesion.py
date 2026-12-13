@@ -602,13 +602,6 @@ class Sesion:
         datos = resultado_a_dict(resultado)
         datos["fecha"] = datetime.now().isoformat(timespec="seconds")
         datos["grupos"] = medicion.espectro.metadatos["grupos"]
-        datos["picos_sin_identificar"] = med.parametros_por_linea(datos["lineas"], datos["grupos"],
-                                                                  medicion.espectro.longitudes_onda)
-        for p in datos["picos_sin_identificar"]:  # línea de referencia más cercana, para explicar el descarte
-            cercanas = [l for l in self.config.lineas if l.util and abs(l.longitud_onda - p["lambda_nm"]) <= 3]
-            if cercanas:
-                l = min(cercanas, key=lambda l: abs(l.longitud_onda - p["lambda_nm"]))
-                p["linea_cercana"] = f"{l.elemento} {l.longitud_onda:.3f}"
         reco = med.config_a_dict(med.recomendada(self.equipo.info))
         usada = med.config_a_dict(self._config_plan)
         datos["adquisicion"] = dict(config=usada, recomendada=reco, es_recomendada=usada == reco,
@@ -616,6 +609,8 @@ class Sesion:
                                     correcciones_aplicadas=self._correcciones["aplicadas"],
                                     exploracion_ms=self.plan.exploracion_tiempo_us / 1000,
                                     tiempo_total_s=round(sum(g["tiempo_us"] * g["promedios"] for g in datos["grupos"]) / 1e6, 2))
+        # Se muestran solo los grupos con picos usados en la calibración (el tiempo total incluye todos)
+        datos["grupos"] = med.grupos_usados(datos["lineas"], datos["grupos"])
         datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())
         self.resultados[self.tipo] = datos
         self.espectros[self.tipo] = self._espectro_para_grafico(medicion)

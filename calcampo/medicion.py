@@ -415,7 +415,8 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
                 {"tiempo_us": g.tiempo_us, "promedios": g.promedios, "picos": len(g.pixeles_picos),
                  "reintentos": g.reintentos,
                  "maximo_lampara": _cima_grupo(g), "saturacion": float(info.saturacion),
-                 "pixeles": pixeles}
+                 "pixeles": pixeles,
+                 "cimas": [float(g.lampara[max(int(round(p)) - 3, 0): int(round(p)) + 4].max()) for p in pixeles]}
                 for g, pixeles in zip(plan.grupos, pixeles_por_grupo)
             ],
         },
@@ -423,31 +424,25 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
     return Medicion(espectro, picos, plan.grupos, avisos, hallazgos)
 
 
-def parametros_por_linea(lineas: list[dict], grupos: list[dict], longitudes_onda=None) -> list[dict]:
-    """Agrega a cada línea el tiempo de integración, los promedios y el grupo con que se midió su pico.
+def grupos_usados(lineas: list[dict], grupos: list[dict]) -> list[dict]:
+    """Deja solo los grupos con picos usados en la calibración (los de la tabla de líneas).
 
-    También anota en cada grupo cuántas de sus líneas se identificaron y devuelve los picos medidos
-    que no coinciden con ninguna línea de referencia (no entran en la evaluación)."""
-    for l in lineas:
-        for i, g in enumerate(grupos, 1):
-            if any(abs(l["pixel"] - p) < 1e-6 for p in g.get("pixeles", [])):
-                l["grupo"], l["tiempo_ms"], l["promedios"] = i, g["tiempo_us"] / 1000, g["promedios"]
-                break
-    sin_identificar = []
-    for i, g in enumerate(grupos, 1):
-        if "pixeles" not in g:
+    Los grupos se renumeran en orden y cada línea recibe su grupo, tiempo de integración y
+    promedios. En cada grupo, `picos` y `maximo_lampara` cuentan solo esas líneas; los picos
+    medidos que no coinciden con una línea de referencia no se muestran."""
+    usados = []
+    for g in grupos:
+        pixeles = g.get("pixeles", [])
+        suyas = [l for l in lineas if "grupo" not in l and any(abs(l["pixel"] - p) < 1e-6 for p in pixeles)]
+        if not suyas:
             continue
-        g["lineas"] = sum(1 for l in lineas if l.get("grupo") == i)
-        g["no_encontrados"] = g["picos"] - len(g["pixeles"])
-        # El mismo pico tomado también en otro grupo: su línea quedó asignada a ese grupo.
-        g["repetidos"] = sum(1 for p in g["pixeles"]
-                             if any(abs(l["pixel"] - p) < 1e-6 and l.get("grupo") != i for l in lineas))
-        for p in g["pixeles"]:
-            if all(abs(l["pixel"] - p) >= 1e-6 for l in lineas):
-                lam = None if longitudes_onda is None else float(np.interp(p, np.arange(len(longitudes_onda)), longitudes_onda))
-                sin_identificar.append({"grupo": i, "pixel": float(p), "lambda_nm": lam,
-                                        "tiempo_ms": g["tiempo_us"] / 1000})
-    return sorted(sin_identificar, key=lambda x: x["pixel"])
+        n = len(usados) + 1
+        for l in suyas:
+            l["grupo"], l["tiempo_ms"], l["promedios"] = n, g["tiempo_us"] / 1000, g["promedios"]
+        cimas = [c for p, c in zip(pixeles, g.get("cimas", []))
+                 if any(abs(l["pixel"] - p) < 1e-6 for l in suyas)]
+        usados.append(dict(g, picos=len(suyas), maximo_lampara=max(cimas) if cimas else g["maximo_lampara"]))
+    return usados
 
 
 def analizar_medicion(medicion: Medicion, config=None):
