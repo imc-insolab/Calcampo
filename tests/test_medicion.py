@@ -113,3 +113,26 @@ def test_grupo_que_sigue_saturado_se_avisa_y_su_tiempo_es_el_de_la_lectura():
         # Con el tiempo informado, la lectura vuelve a dar el mismo espectro (salvo ruido)
         y = _medir(eq, g.tiempo_us, g.promedios)
         assert np.allclose(y, g.lampara, rtol=0.02, atol=200)
+
+
+def test_un_pico_brillante_no_deja_debiles_a_los_demas_del_grupo():
+    # Un pico brillante quedó por error en el grupo de tiempo más largo (p. ej. un pico mal
+    # estimado en la exploración): se separa a otro grupo y los demás conservan su tiempo.
+    eq = EquipoSimulado()
+    cfg = ConfigMedicion()
+    plan = planificar(eq, cfg)
+    corto, largo = plan.grupos[0], plan.grupos[-1]
+    brillante = corto.pixeles_picos[0]
+    debiles = list(largo.pixeles_picos)
+    tiempo_largo = largo.tiempo_us
+    largo.pixeles_picos.append(brillante)
+    medir_lampara(eq, plan, cfg)
+    sat = eq.info.saturacion
+    g_debiles = next(g for g in plan.grupos if debiles[0] in g.pixeles_picos)
+    assert g_debiles.tiempo_us == tiempo_largo and g_debiles.reintentos == 0
+    assert brillante not in g_debiles.pixeles_picos
+    for g in plan.grupos:
+        for px in g.pixeles_picos:
+            i = int(round(px))
+            assert g.lampara[i - 3: i + 4].max() < 0.98 * sat
+    assert [g.tiempo_us for g in plan.grupos] == sorted(g.tiempo_us for g in plan.grupos)
