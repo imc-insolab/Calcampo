@@ -82,7 +82,7 @@ def test_reporte_muestra_fabrica(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     try:
-        llamar(base, "/api/lampara", {})
+        llamar(base, "/api/lampara", {"lampara": "Hg-Ar"})
         esperar(base)
         llamar(base, "/api/oscuro", {})
         esperar(base)

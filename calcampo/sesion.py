@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .calibracion import Configuracion, Resultado
+from .lineas import LAMPARAS, NOMBRES_LAMPARAS, normalizar_lampara
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from . import reporte
 from .fabrica import RegistroCorrupto, RegistroFabrica, mas_antiguos_en_reportes
@@ -78,7 +79,12 @@ def resultado_a_dict(r: Resultado) -> dict:
         ],
         "hallazgos": [{"codigo": h.codigo, "gravedad": h.gravedad, "mensaje": h.mensaje} for h in r.hallazgos],
         "avisos": list(r.avisos),
+        "lampara": r.lampara,
     }
+
+
+MENSAJE_ENCENDER = ("Encienda la lámpara de calibración, conecte la fibra y espere al menos 5 minutos a que se "
+                    "caliente y estabilice. Al pulsar «Medir lámpara» se pregunta qué lámpara es.")
 
 
 class Sesion:
@@ -112,6 +118,8 @@ class Sesion:
         self.reporte_pendiente = False  # hay cambios que no se han guardado en el reporte
         self.espectros: dict[str, dict] = {}
         self.config = Configuracion()
+        # Lámpara que tiene el cliente: se pregunta antes de la primera medición (None = sin elegir)
+        self.lampara: str | None = None
         self.config_medicion = ConfigMedicion()
         self._serie_config: str | None = None  # equipo para el que vale config_medicion
         self._config_plan = self.config_medicion  # la usada en la medición en curso
@@ -184,6 +192,9 @@ class Sesion:
                 {"tiempo_ms": g.tiempo_us / 1000, "promedios": g.promedios, "picos": len(g.pixeles_picos)}
                 for g in self.plan.grupos
             ],
+            "lampara": self.lampara,
+            "lampara_inicial": (self.resultados.get(INICIAL) or {}).get("lampara"),
+            "lamparas": [{"clave": k, "nombre": NOMBRES_LAMPARAS[k], "elementos": list(v)} for k, v in LAMPARAS.items()],
             "config": {
                 "factor_tolerancia": self.config.factor_tolerancia,
                 "resolucion_esperada_nm": self.config.resolucion_esperada_nm,
@@ -238,6 +249,7 @@ class Sesion:
             "equipo": estado["equipo"],
             "resolucion": estado["resolucion"],
             "condiciones": dict(self.condiciones),
+            "lampara": resultados["inicial"].get("lampara") or self.lampara,
             "factor_tolerancia": self.config.factor_tolerancia,
             "resultados": resultados,
             "espectros": {} if lecturas else self.espectros,
@@ -427,10 +439,11 @@ class Sesion:
             # Por defecto, la configuración recomendada para este equipo; se conserva la del usuario
             # si se reconecta el mismo equipo (por ejemplo, al releer los coeficientes).
             if self._serie_config != self.equipo.info.numero_serie:
+                self.lampara = None  # otro equipo, quizá otro cliente: se vuelve a preguntar
                 self.config_medicion = med.recomendada(self.equipo.info)
                 self._serie_config = self.equipo.info.numero_serie
             self.etapa = LISTO_LAMPARA
-            self.mensaje = "Encienda la lámpara Hg-Ar, conecte la fibra y espere al menos 5 minutos a que se caliente y estabilice."
+            self.mensaje = MENSAJE_ENCENDER
             self._registrar_fabrica()
 
     def _registrar_fabrica(self) -> None:
@@ -517,14 +530,24 @@ class Sesion:
             self.ultimo_reporte = None
             self.reporte_pendiente = False
             self.lecturas.clear()
+            self.lampara = None  # se vuelve a preguntar
             self.seleccion = None
             self.resultados.clear()
             self.espectros.clear()
             self.plan = None
             self.etapa = LISTO_LAMPARA if self.equipo else SIN_EQUIPO
-            self.mensaje = "Encienda la lámpara Hg-Ar, conecte la fibra y espere al menos 5 minutos a que se caliente y estabilice."
+            self.mensaje = MENSAJE_ENCENDER
+
+    def elegir_lampara(self, lampara: str) -> None:
+        """Lámpara de calibración que tiene el cliente; solo se usan las líneas de sus elementos."""
+        with self._candado:
+            self._exigir_libre()
+            self.lampara = normalizar_lampara(lampara)
+            self.config.lampara = self.lampara
 
     def medir_lampara(self, esperar: bool = False):
+        if self.lampara is None:
+            raise ValueError("Indique qué lámpara de calibración tiene (Hg-Ar, Hg, Ar o Xe) antes de medir.")
         self._lanzar(LISTO_LAMPARA, self._tarea_lampara, "Midiendo la lámpara…", esperar)
 
     def medir_oscuro(self, esperar: bool = False):
@@ -567,6 +590,9 @@ class Sesion:
 
     def _tarea_lampara(self):
         self._config_plan = ConfigMedicion(**med.config_a_dict(self.config_medicion))
+        self.config.lampara = self.lampara
+        if self.simulado:  # el simulador emite las líneas de la lámpara elegida
+            self.equipo.cambiar_lampara(self.lampara)
         c = self._config_plan
         self._correcciones = self.equipo.aplicar_correcciones(c.correccion_oscuro_electrico,
                                                               c.correccion_no_linealidad, c.boxcar)
@@ -578,7 +604,7 @@ class Sesion:
                 "veredicto": "no_concluyente", "lineas": [], "coeficientes_recomendados": None,
                 "coeficientes_actuales": [float(c) for c in self.equipo.info.coeficientes[:4]],
                 "hallazgos": [{"codigo": h.codigo, "gravedad": h.gravedad, "mensaje": h.mensaje} for h in plan.hallazgos],
-                "avisos": plan.avisos, "numero_serie": self.equipo.info.numero_serie,
+                "avisos": plan.avisos, "numero_serie": self.equipo.info.numero_serie, "lampara": self.lampara,
             }
             self.etapa = LISTO_LAMPARA
             self.mensaje = "No se pudo medir: revise los mensajes y repita."

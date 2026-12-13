@@ -49,7 +49,7 @@ def test_flujo_completo_con_verificacion(servidor):
     e = llamar(base, "/api/conectar", {"simulado": True})
     assert e["etapa"] == "listo_lampara" and e["equipo"]["numero_serie"] == "SIM0001"
 
-    llamar(base, "/api/lampara", {})
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"})
     e = esperar(base)
     assert e["etapa"] == "listo_oscuro", e
     llamar(base, "/api/oscuro", {})
@@ -75,7 +75,7 @@ def test_flujo_completo_con_verificacion(servidor):
     e = llamar(base, "/api/releer", {})
     assert e["tipo"] == "verificacion" and e["etapa"] == "listo_lampara"
     assert e["coeficientes_cambiados"] is True
-    llamar(base, "/api/lampara", {})
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"})
     esperar(base)
     llamar(base, "/api/oscuro", {})
     e = esperar(base)
@@ -97,7 +97,7 @@ def test_configuracion_y_errores(servidor):
 def test_sin_luz_se_informa(servidor):
     base, sesion = servidor
     sesion.conectar(simulado=True, intensidad_por_ms=0.0)
-    llamar(base, "/api/lampara", {})
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"})
     e = esperar(base)
     assert e["etapa"] == "listo_lampara"
     codigos = {h["codigo"] for h in e["resultados"]["inicial"]["hallazgos"]}
@@ -108,7 +108,7 @@ def test_espectro_en_vivo(servidor):
     base, _ = servidor
     assert "cuentas" not in llamar(base, "/api/en_vivo")
     llamar(base, "/api/conectar", {"simulado": True})
-    llamar(base, "/api/lampara", {})
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"})
     vistos = set()
     fin = time.time() + 30
     while time.time() < fin:
@@ -128,7 +128,7 @@ def test_resolucion_del_equipo(servidor):
     e = llamar(base, "/api/conectar", {"simulado": True})
     r = e["resolucion"]
     assert r["medida"] is None and r["dispersion_nm_px"] > 0 and r["limite_pixeles_nm"] > r["dispersion_nm_px"]
-    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
     m = e["resolucion"]["medida"]
     # El simulador tiene FWHM de 3 píxeles
@@ -143,7 +143,7 @@ def test_reporte(servidor, tmp_path):
         urllib.request.urlopen(base + "/reporte")
     llamar(base, "/api/conectar", {"simulado": True})
     llamar(base, "/api/configurar", {"condiciones": {"responsable": "Técnico de prueba", "fibra": "50 µm"}})
-    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
     numero = e["numero_reporte"]
     # No se guarda solo: solo con el botón
@@ -160,7 +160,7 @@ def test_reporte(servidor, tmp_path):
     assert "Otra persona" in texto and "Sin novedad" in texto
     # Cambio de coeficientes y lectura nueva: el reporte guardado no cambia hasta pulsar el botón
     llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
-    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
     assert e["numero_reporte"] == numero and e["reporte_pendiente"] and len(e["lecturas"]) == 2
     assert "Antes y después" not in guardado.read_text(encoding="utf-8")
@@ -178,12 +178,12 @@ def test_reporte_antes_y_despues_con_varias_lecturas(servidor, tmp_path):
     base, sesion = servidor
     sesion.carpeta_reportes = tmp_path
     llamar(base, "/api/conectar", {"simulado": True})
-    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
     antes = e["resultados"]["inicial"]
     for _ in range(2):  # dos cambios de coeficientes con lectura nueva
         llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
-        llamar(base, "/api/lampara", {}); esperar(base)
+        llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
         llamar(base, "/api/oscuro", {}); e = esperar(base)
     assert [l["n"] for l in e["lecturas"]] == [1, 2, 3]
     assert e["lecturas"][0]["coeficientes"] != e["lecturas"][-1]["coeficientes"]
@@ -200,7 +200,7 @@ def test_carpeta_del_reporte(servidor, tmp_path):
     base, sesion = servidor
     sesion.archivo_ajustes = tmp_path / "ajustes.json"
     llamar(base, "/api/conectar", {"simulado": True})
-    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
     nueva = tmp_path / "Clientes" / "Planta 1"
     e = llamar(base, "/api/guardar_reporte", {"carpeta_reportes": str(nueva), "condiciones": {"responsable": "Ana"}})
@@ -229,7 +229,7 @@ def test_parametros_de_adquisicion(servidor, tmp_path):
     # Modo manual
     e = llamar(base, "/api/adquisicion", {"config": {"modo": "manual", "tiempo_manual_ms": 20, "promedios_manual": 3}})
     assert not e["adquisicion"]["es_recomendada"] and e["adquisicion"]["config"]["tiempo_manual_ms"] == 20
-    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
     llamar(base, "/api/oscuro", {}); e = esperar(base)
     r = e["resultados"]["inicial"]
     assert [(g["tiempo_us"], g["promedios"]) for g in r["grupos"]] == [(20000, 3)]
@@ -244,7 +244,7 @@ def test_parametros_de_adquisicion(servidor, tmp_path):
 def test_cambiar_parametros_despues_de_la_lampara_obliga_a_repetirla(servidor):
     base, sesion = servidor
     llamar(base, "/api/conectar", {"simulado": True})
-    llamar(base, "/api/lampara", {}); e = esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); e = esperar(base)
     assert e["etapa"] == "listo_oscuro"
     e = llamar(base, "/api/adquisicion", {"config": {"snr_objetivo": 200}})
     assert e["etapa"] == "listo_lampara"
@@ -266,8 +266,8 @@ def test_correcciones_del_equipo_se_eligen_antes_de_medir(servidor, tmp_path):
     c = e["adquisicion"]["config"]
     assert (c["correccion_oscuro_electrico"], c["correccion_no_linealidad"], c["boxcar"]) == (False, False, 0)
     with pytest.raises(urllib.error.HTTPError):
-        llamar(base, "/api/lampara", {"config": {"boxcar": 99}})
-    llamar(base, "/api/lampara", {"config": {"correccion_oscuro_electrico": True, "correccion_no_linealidad": True, "boxcar": 2}})
+        llamar(base, "/api/lampara", {"lampara": "Hg-Ar", "config": {"boxcar": 99}})
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar", "config": {"correccion_oscuro_electrico": True, "correccion_no_linealidad": True, "boxcar": 2}})
     esperar(base)
     assert sesion.equipo.correcciones == {"oscuro_electrico": True, "no_linealidad": True, "boxcar": 2}
     llamar(base, "/api/oscuro", {}); e = esperar(base)
@@ -278,7 +278,7 @@ def test_correcciones_del_equipo_se_eligen_antes_de_medir(servidor, tmp_path):
     assert "Corrección de oscuro eléctrico del equipo *" in html and "2 (5 píxeles)" in html
     # Verificación con otros ajustes: el reporte avisa que la comparación no es directa
     llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
-    llamar(base, "/api/lampara", {"config": {"correccion_oscuro_electrico": False, "correccion_no_linealidad": False, "boxcar": 0}})
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar", "config": {"correccion_oscuro_electrico": False, "correccion_no_linealidad": False, "boxcar": 0}})
     esperar(base); llamar(base, "/api/oscuro", {}); esperar(base)
     assert sesion.equipo.correcciones == {"oscuro_electrico": False, "no_linealidad": False, "boxcar": 0}
     html = urllib.request.urlopen(base + "/reporte").read().decode()
@@ -300,11 +300,11 @@ def test_elegir_lecturas_del_reporte(servidor, tmp_path):
     base, sesion = servidor
     sesion.carpeta_reportes = tmp_path
     llamar(base, "/api/conectar", {"simulado": True})
-    llamar(base, "/api/lampara", {}); esperar(base)
+    llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
     llamar(base, "/api/oscuro", {}); esperar(base)
     for _ in range(2):
         llamar(base, "/api/liberar", {}); llamar(base, "/api/releer", {})
-        llamar(base, "/api/lampara", {}); esperar(base)
+        llamar(base, "/api/lampara", {"lampara": "Hg-Ar"}); esperar(base)
         llamar(base, "/api/oscuro", {}); e = esperar(base)
     assert len(e["lecturas"]) == 3 and e["seleccion"] is None
     with pytest.raises(urllib.error.HTTPError):

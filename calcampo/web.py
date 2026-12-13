@@ -145,7 +145,11 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                     sesion.elegir_lecturas(datos.get("lecturas"))
                 elif ruta == "/api/adquisicion":
                     sesion.configurar_adquisicion(datos.get("config"), bool(datos.get("recomendada")))
+                elif ruta == "/api/elegir_lampara":
+                    sesion.elegir_lampara(datos.get("lampara"))
                 elif ruta == "/api/lampara":
+                    if datos.get("lampara"):  # lámpara confirmada por el usuario justo antes de medir
+                        sesion.elegir_lampara(datos["lampara"])
                     if datos.get("config"):  # ajustes confirmados por el usuario justo antes de medir
                         sesion.configurar_adquisicion(datos["config"])
                     sesion.medir_lampara()

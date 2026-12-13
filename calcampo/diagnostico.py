@@ -8,8 +8,9 @@ Se detecta:
 - que no llega luz (lámpara apagada, fibra desconectada);
 - una fuente de espectro continuo (halógena, LED, luz ambiente) en vez de, o
   además de, la lámpara de líneas;
-- una lámpara equivocada (los picos no corresponden a Hg-Ar), o una
-  Hg-Ar a la que le falta una de sus dos familias de líneas;
+- una lámpara equivocada (los picos no corresponden a la lámpara elegida, y
+  si parecen de otra lámpara conocida se dice cuál), o una lámpara de dos
+  gases (Hg-Ar) a la que le falta una de sus familias de líneas;
 - un oscuro mal tomado (con la lámpara encendida, o con distinta luz ambiente);
 - una lámpara que cambió de intensidad durante la medición (sin estabilizar);
 - errores de calibración demasiado grandes o muy pocas líneas.
@@ -23,7 +24,7 @@ import numpy as np
 from scipy.ndimage import percentile_filter, uniform_filter1d
 
 from .espectro import evaluar_polinomio
-from .lineas import LINEAS_HG_AR
+from .lineas import LAMPARAS, LINEAS_HG_AR, NOMBRES_ELEMENTOS, cargar_lineas
 from .picos import NORMAL, detectar_picos, estimar_ruido, quitar_pixeles_calientes
 
 ERROR = "error"
@@ -76,7 +77,7 @@ def revisar_luz(y: np.ndarray, saturacion: float, restado_oscuro: bool) -> list[
         hallazgos.append(Hallazgo(
             "fuente_continua", ERROR,
             "La luz que llega es de espectro continuo (halógena, LED, luz del día), no de una lámpara de "
-            "líneas. Conecte la lámpara Hg-Ar.",
+            "líneas. Conecte la lámpara de calibración.",
         ))
     elif hay_continuo and amplitud_continuo > 0.1 * amplitud_lineas:
         hallazgos.append(Hallazgo(
@@ -87,40 +88,94 @@ def revisar_luz(y: np.ndarray, saturacion: float, restado_oscuro: bool) -> list[
     return hallazgos
 
 
+CAUSAS_SIN_ELEMENTO = {
+    "Hg": "la lámpara está fría (el mercurio tarda unos minutos en evaporarse) o no tiene mercurio",
+    "Ar": "la lámpara no tiene argón",
+    "Xe": "la lámpara no tiene xenón",
+}
+
+
+def _fraccion_coincidentes(lambdas, lineas, radio) -> int:
+    referencias = np.array([l.longitud_onda for l in lineas])
+    if not len(referencias):
+        return 0
+    return int(sum(np.abs(referencias - lam).min() <= radio for lam in lambdas))
+
+
 def revisar_fuente(resultado, picos, coeficientes, rango_nm) -> list[Hallazgo]:
-    """Comprueba que los picos intensos sean líneas Hg-Ar."""
+    """Comprueba que los picos intensos sean líneas de la lámpara elegida."""
     hallazgos = []
     fuertes = sorted((p for p in picos if p.estado == NORMAL and p.snr >= 30), key=lambda p: -p.snr)[:12]
     if len(fuertes) < 3:
         return hallazgos
+    lampara = getattr(resultado, "lampara", "Hg-Ar")
+    lineas_lampara = getattr(resultado, "lineas_referencia", ()) or LINEAS_HG_AR
     coef = resultado.coeficientes_recomendados if resultado.coeficientes_recomendados is not None else coeficientes
     resolucion = resultado.resolucion_medida_nm or 1.0
     radio = max(resolucion, 0.5)
-    referencias = np.array([l.longitud_onda for l in LINEAS_HG_AR])
     lambdas = evaluar_polinomio(coef, np.array([p.pixel for p in fuertes]))
-    coinciden = sum(np.abs(referencias - lam).min() <= radio for lam in lambdas)
+    coinciden = _fraccion_coincidentes(lambdas, lineas_lampara, radio)
     fraccion = coinciden / len(fuertes)
 
     if fraccion < 0.5:
+        # ¿Corresponden a otra de las lámparas conocidas? (con los coeficientes del equipo,
+        # porque los recomendados se ajustaron a la lámpara equivocada)
+        lambdas_eq = evaluar_polinomio(coeficientes, np.array([p.pixel for p in fuertes]))
+        otras = sorted(
+            ((_fraccion_coincidentes(lambdas_eq, cargar_lineas(o), radio), o) for o in LAMPARAS if o != lampara),
+            reverse=True,
+        )
+        sugerencia = ""
+        if otras and otras[0][0] >= 0.7 * len(fuertes) and otras[0][0] > coinciden:
+            sugerencia = f" Los picos parecen de una lámpara {otras[0][1]}: revise la lámpara elegida."
         hallazgos.append(Hallazgo(
             "fuente_equivocada", ERROR,
-            f"Solo {coinciden} de los {len(fuertes)} picos más intensos corresponden a líneas de Hg-Ar: "
-            "la lámpara conectada parece ser otra (Ne, Kr, Xe…) o los coeficientes del equipo están muy "
-            "desajustados.",
+            f"Solo {coinciden} de los {len(fuertes)} picos más intensos corresponden a líneas de {lampara}: "
+            "la lámpara conectada parece ser otra o los coeficientes del equipo están muy "
+            "desajustados." + sugerencia,
         ))
         return hallazgos
 
-    # ¿Faltan las líneas de Hg o las de Ar?
+    # ¿Hay picos intensos que no son de la lámpara elegida pero sí de otro gas conocido? Entonces la
+    # lámpara conectada es otra (p. ej. Hg-Ar cuando se eligió Ar), y las líneas de ese gas, que no
+    # están en la base de la lámpara elegida, pueden mezclarse sin que se detecte.
+    # Con los coeficientes del equipo: los recomendados se ajustaron solo a las líneas de la lámpara
+    # elegida y pueden ser muy malos fuera de su rango.
+    referencias = np.array([l.longitud_onda for l in lineas_lampara])
+    lambdas_eq = evaluar_polinomio(coeficientes, np.array([p.pixel for p in fuertes]))
+    ajenos = [lam for lam in lambdas_eq if np.abs(referencias - lam).min() > radio]
+    propios = {l.elemento for l in lineas_lampara}
+    # Solo si los coeficientes del equipo son razonables (la mayoría de los picos son de la lámpara
+    # elegida); si no, coincidencias al azar con otro gas no dicen nada.
+    for elemento, nombre in NOMBRES_ELEMENTOS.items():
+        if elemento in propios or len(ajenos) > len(fuertes) / 2:
+            continue
+        suyas = np.array([l.longitud_onda for l in cargar_lineas(elemento) if l.util])
+        vistos = sorted(float(lam) for lam in ajenos if np.abs(suyas - lam).min() <= radio)
+        if len(vistos) >= 2:
+            candidatas = [k for k, els in LAMPARAS.items() if set(els) == propios | {elemento}]
+            sugerencia = f" ¿La lámpara es {candidatas[0]}?" if candidatas else ""
+            hallazgos.append(Hallazgo(
+                "lampara_distinta", ERROR,
+                f"Se ven líneas de {nombre} ({', '.join(f'{v:.1f}' for v in vistos)} nm) que la lámpara elegida "
+                f"({lampara}) no tiene: revise qué lámpara está conectada y elíjala antes de medir.{sugerencia}",
+            ))
+    if hallazgos:
+        return hallazgos
+
+    # En una lámpara de dos gases, ¿falta la familia de líneas de alguno?
+    elementos = sorted({l.elemento for l in lineas_lampara if l.util})
+    if len(elementos) < 2:
+        return hallazgos
     minimo, maximo = rango_nm
-    en_rango = [l for l in LINEAS_HG_AR if l.util and minimo <= l.longitud_onda <= maximo]
+    en_rango = [l for l in lineas_lampara if l.util and minimo <= l.longitud_onda <= maximo]
     vistas = {round(c.referencia_nm, 3) for c in resultado.comparaciones}
-    for elemento, nombre, causa in (
-        ("Hg", "mercurio", "la lámpara está fría (el mercurio tarda unos minutos en evaporarse) o es una lámpara solo de argón"),
-        ("Ar", "argón", "la lámpara es solo de mercurio"),
-    ):
+    for elemento in elementos:
         esperadas = [l for l in en_rango if l.elemento == elemento]
-        otras = [c for c in resultado.comparaciones if c.elemento != elemento]
-        if len(esperadas) >= 2 and len(otras) >= 2 and not any(round(l.longitud_onda, 3) in vistas for l in esperadas):
+        otras_c = [c for c in resultado.comparaciones if c.elemento != elemento]
+        if len(esperadas) >= 2 and len(otras_c) >= 2 and not any(round(l.longitud_onda, 3) in vistas for l in esperadas):
+            nombre = NOMBRES_ELEMENTOS.get(elemento, elemento)
+            causa = CAUSAS_SIN_ELEMENTO.get(elemento, f"la lámpara no tiene {nombre}")
             hallazgos.append(Hallazgo(
                 f"sin_{elemento.lower()}", ADVERTENCIA,
                 f"No se ven las líneas de {nombre}: {causa}.",

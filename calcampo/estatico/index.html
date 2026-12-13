@@ -88,13 +88,13 @@
 <body>
 <header>
   <h1>Calcampo</h1>
-  <p>Verificación de la calibración en longitud de onda con lámpara Hg-Ar</p>
+  <p>Verificación de la calibración en longitud de onda con lámpara de calibración (Hg-Ar, Hg, Ar o Xe)</p>
 </header>
 <main>
   <section id="sec-equipo">
     <h2><span class="num">1</span> Equipo</h2>
     <div id="equipo-sin">
-      <p class="nota" style="margin:0 0 10px">Conecte el espectrómetro por USB al computador donde corre Calcampo (y cierre OceanView). Encienda la lámpara Hg-Ar desde ya: necesita calentarse unos minutos.</p>
+      <p class="nota" style="margin:0 0 10px">Conecte el espectrómetro por USB al computador donde corre Calcampo (y cierre OceanView). Encienda la lámpara de calibración desde ya: necesita calentarse unos minutos. Antes de medir se pregunta qué lámpara es.</p>
       <label class="check"><input type="checkbox" id="simulado"> Usar equipo simulado (para practicar)</label>
       <button id="b-conectar">Conectar espectrómetro</button>
     </div>
@@ -130,6 +130,7 @@
     <h2><span class="num">2</span> <span id="titulo-medir">Medición inicial</span></h2>
     <div class="pasos"><span id="p-lampara">Lámpara</span><span id="p-oscuro">Oscuro</span><span id="p-resultado">Resultado</span></div>
     <p class="mensaje" id="mensaje"></p>
+    <p class="nota" id="lampara-elegida"></p>
     <p class="error oculto" id="error"></p>
     <button id="b-accion"></button>
     <p class="nota" id="grupos"></p>
@@ -207,7 +208,11 @@
 
 <div id="dlg-antes" class="dialogo oculto" role="dialog" aria-modal="true" aria-labelledby="dlg-antes-titulo">
   <div class="caja">
-    <h3 id="dlg-antes-titulo">Antes de medir: correcciones del equipo</h3>
+    <h3 id="dlg-antes-titulo">Antes de medir: lámpara y correcciones del equipo</h3>
+    <p style="margin:0 0 4px"><b>¿Qué lámpara de calibración tiene?</b></p>
+    <p class="nota" style="margin:0 0 6px">Solo se comparan las líneas de los elementos de esa lámpara.</p>
+    <div id="k-lamparas"></div>
+    <p class="nota oculto" id="k-aviso-lampara" style="color:#8a5a00;font-weight:600"></p>
     <p class="nota">Elija si el espectrómetro aplica sus propias correcciones. Lo recomendado para calibrar en longitud de onda es dejarlas <b>desactivadas</b> y el boxcar en 0: Calcampo resta su propio oscuro y el centro de los picos no mejora con ellas. En el SR2, la corrección de no linealidad deformaba los datos.</p>
     <label class="check"><input type="checkbox" id="k-oscuro"> Corrección de oscuro eléctrico</label>
     <label class="check"><input type="checkbox" id="k-linealidad"> Corrección de no linealidad</label>
@@ -367,6 +372,8 @@ function pintar(e) {
   $("sec-medir").classList.toggle("oculto", !medir && e.etapa !== "liberado");
   $("titulo-medir").textContent = e.tipo === "verificacion" ? "Medición de verificación" : "Medición inicial";
   $("mensaje").textContent = e.mensaje;
+  const nombreLampara = (e.lamparas.find(l => l.clave === e.lampara) || {}).nombre;
+  $("lampara-elegida").textContent = nombreLampara ? `Lámpara de calibración: ${nombreLampara}` : "";
   $("error").textContent = e.error || "";
   $("error").classList.toggle("oculto", !e.error);
 
@@ -465,6 +472,7 @@ function pintarResultado(id, r, tipo, coefCambiados) {
   h += (r.hallazgos || []).map(x => `<div class="hallazgo ${x.gravedad}">${esc(x.mensaje)}</div>`).join("");
   if (r.lineas && r.lineas.length) {
     h += `<div class="metricas">
+      ${r.lampara ? `<div><small>Lámpara</small><b>${esc(r.lampara)}</b></div>` : ""}
       <div><small>Resolución medida</small><b>${fmt(r.resolucion_medida_nm)} nm</b></div>
       <div><small>Tolerancia</small><b>± ${fmt(r.tolerancia_nm)} nm</b></div>
       <div><small>Error RMS actual</small><b>${fmt(r.rms_actual_nm, 4)} nm</b></div>
@@ -629,6 +637,12 @@ $("dlg-ver").onclick = async () => {
 // Antes de cada medición se pregunta por las correcciones del equipo.
 const NOMBRES_CORR = { correccion_oscuro_electrico: "oscuro eléctrico", correccion_no_linealidad: "no linealidad", boxcar: "boxcar" };
 function preguntarCorrecciones(e) {
+  // La lámpara: sin elegir en la primera lectura (el usuario debe indicarla); luego, la ya elegida.
+  const elegida = e.lampara || e.lampara_inicial || "";
+  $("k-lamparas").innerHTML = e.lamparas.map(l =>
+    `<label class="check"><input type="radio" name="k-lampara" value="${esc(l.clave)}"${l.clave === elegida ? " checked" : ""}> ${esc(l.nombre)}</label>`).join("");
+  document.querySelectorAll('input[name="k-lampara"]').forEach(r => r.addEventListener("change", revisarLampara));
+  revisarLampara();
   const c = e.adquisicion.config;
   $("k-oscuro").checked = !!c.correccion_oscuro_electrico;
   $("k-linealidad").checked = !!c.correccion_no_linealidad;
@@ -636,6 +650,18 @@ function preguntarCorrecciones(e) {
   $("k-error").classList.add("oculto");
   revisarCorrecciones();
   $("dlg-antes").classList.remove("oculto");
+}
+function lamparaElegida() {
+  const r = document.querySelector('input[name="k-lampara"]:checked');
+  return r ? r.value : null;
+}
+function revisarLampara() {
+  const l = lamparaElegida(), inicial = estado && estado.lampara_inicial, aviso = $("k-aviso-lampara");
+  $("k-medir").disabled = !l;
+  const distinta = l && inicial && l !== inicial && estado.tipo === "verificacion";
+  aviso.textContent = !l ? "Elija la lámpara para poder medir."
+    : distinta ? `La primera lectura se hizo con la lámpara ${inicial}: para comparar antes y después, use la misma.` : "";
+  aviso.classList.toggle("oculto", !aviso.textContent);
 }
 function correccionesElegidas() {
   return { correccion_oscuro_electrico: $("k-oscuro").checked, correccion_no_linealidad: $("k-linealidad").checked,
@@ -663,7 +689,8 @@ $("k-reco").onclick = () => {
 $("k-medir").onclick = async () => {
   try {
     $("k-error").classList.add("oculto");
-    pintar(await api("/api/lampara", { config: correccionesElegidas() }));
+    if (!lamparaElegida()) { revisarLampara(); return; }
+    pintar(await api("/api/lampara", { lampara: lamparaElegida(), config: correccionesElegidas() }));
     $("dlg-antes").classList.add("oculto");
     adqEditando = false;
   } catch (err) { $("k-error").textContent = err.message; $("k-error").classList.remove("oculto"); }

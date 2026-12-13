@@ -16,7 +16,7 @@ def _f(valor, formato="{:+.4f}"):
 
 
 def texto_resultado(r: Resultado) -> str:
-    lineas = [f"Equipo: {r.numero_serie or '(sin número de serie)'}"]
+    lineas = [f"Equipo: {r.numero_serie or '(sin número de serie)'}", f"Lámpara: {r.lampara}"]
     lineas.append(
         f"Resolución medida: {_f(r.resolucion_medida_nm, '{:.3f}')} nm"
         + (f" (esperada {r.resolucion_esperada_nm:.3f} nm)" if r.resolucion_esperada_nm else "")
