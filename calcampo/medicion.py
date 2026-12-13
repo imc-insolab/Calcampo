@@ -327,25 +327,37 @@ def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicio
 
 
 def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> None:
-    """Mide cada grupo con la lámpara encendida; si un pico satura, acorta el tiempo."""
+    """Mide cada grupo con la lámpara encendida.
+
+    Si solo algunos picos del grupo saturan, esos pasan a un grupo nuevo con la mitad del tiempo y
+    los demás se quedan con su tiempo (así un pico brillante no deja débiles a los otros). Si saturan
+    todos, se acorta el tiempo del grupo a la mitad y se repite."""
     cfg = cfg or ConfigMedicion()
     sat = equipo.info.saturacion
     tope = min(cfg.tiempo_max_us, equipo.info.tiempo_max_us)
-    for g in plan.grupos:
+    i = 0
+    while i < len(plan.grupos):
+        g = plan.grupos[i]
+        i += 1
         if cfg.modo == MANUAL:  # el usuario fijó los parámetros: no se cambian
             g.lampara, g.oscuro = _medir(equipo, g.tiempo_us, g.promedios), None
             continue
-        for intento in range(REINTENTOS_SATURACION + 1):
+        while True:
             y = _medir(equipo, g.tiempo_us, g.promedios)
             cimas = [y[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos]
-            if (max(cimas) < 0.98 * sat or g.tiempo_us <= equipo.info.tiempo_min_us
-                    or intento == REINTENTOS_SATURACION):
+            saturados = [p for p, c in zip(g.pixeles_picos, cimas) if c >= 0.98 * sat]
+            if (not saturados or g.tiempo_us <= equipo.info.tiempo_min_us
+                    or g.reintentos >= REINTENTOS_SATURACION):
                 break  # el tiempo del grupo es siempre el de la lectura que se guarda
             # La lámpara puede haber subido desde la exploración (calentamiento: las líneas de Hg
-            # crecen mucho los primeros minutos): se acorta a la mitad y se repite.
-            g.tiempo_us = _redondear_tiempo(g.tiempo_us * 0.5, equipo, tope)
+            # crecen mucho los primeros minutos) o un pico se estimó mal.
+            t_nuevo = _redondear_tiempo(g.tiempo_us * 0.5, equipo, tope)
+            if len(saturados) < len(g.pixeles_picos):
+                g.pixeles_picos = [p for p in g.pixeles_picos if p not in saturados]
+                plan.grupos.append(Grupo(t_nuevo, g.promedios, saturados, reintentos=g.reintentos + 1))
+                continue  # se vuelve a medir este grupo sin los picos que se fueron
+            g.tiempo_us = t_nuevo
             g.reintentos += 1
-        saturados = [p for p, c in zip(g.pixeles_picos, cimas) if c >= 0.98 * sat]
         if saturados:
             lam = equipo.info.longitudes_onda
             donde = ", ".join(f"{float(np.interp(p, np.arange(len(lam)), lam)):.1f} nm" for p in saturados)
@@ -355,6 +367,7 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
                 "demasiada luz. Esos picos se estiman desde sus flancos o se descartan; repita la medición.")
         g.lampara = y
         g.oscuro = None  # cualquier oscuro anterior ya no corresponde
+    plan.grupos.sort(key=lambda g: g.tiempo_us)
 
 
 def medir_oscuro(equipo: Equipo, plan: PlanMedicion) -> None:
