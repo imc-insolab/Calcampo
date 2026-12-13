@@ -42,6 +42,10 @@ AJUSTES_FIJOS = {
 }
 
 
+# Veces que se acorta a la mitad el tiempo de un grupo cuyos picos saturan al medir la lámpara.
+REINTENTOS_SATURACION = 8
+
+
 @dataclass
 class ConfigMedicion:
     modo: str = AUTOMATICO
@@ -331,14 +335,24 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
         if cfg.modo == MANUAL:  # el usuario fijó los parámetros: no se cambian
             g.lampara, g.oscuro = _medir(equipo, g.tiempo_us, g.promedios), None
             continue
-        for _ in range(4):
+        for intento in range(REINTENTOS_SATURACION + 1):
             y = _medir(equipo, g.tiempo_us, g.promedios)
             cimas = [y[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos]
-            if max(cimas) < 0.98 * sat or g.tiempo_us <= equipo.info.tiempo_min_us:
-                break
-            # La lámpara puede haber subido (calentamiento): se acorta y se repite.
-            g.tiempo_us = _redondear_tiempo(g.tiempo_us * 0.6, equipo, tope)
+            if (max(cimas) < 0.98 * sat or g.tiempo_us <= equipo.info.tiempo_min_us
+                    or intento == REINTENTOS_SATURACION):
+                break  # el tiempo del grupo es siempre el de la lectura que se guarda
+            # La lámpara puede haber subido desde la exploración (calentamiento: las líneas de Hg
+            # crecen mucho los primeros minutos): se acorta a la mitad y se repite.
+            g.tiempo_us = _redondear_tiempo(g.tiempo_us * 0.5, equipo, tope)
             g.reintentos += 1
+        saturados = [p for p, c in zip(g.pixeles_picos, cimas) if c >= 0.98 * sat]
+        if saturados:
+            lam = equipo.info.longitudes_onda
+            donde = ", ".join(f"{float(np.interp(p, np.arange(len(lam)), lam)):.1f} nm" for p in saturados)
+            plan.avisos.append(
+                f"El grupo medido con {g.tiempo_us / 1000:g} ms quedó saturado en {donde} después de "
+                f"{g.reintentos} reintentos: la lámpara sigue subiendo (espere a que se caliente) o llega "
+                "demasiada luz. Esos picos se estiman desde sus flancos o se descartan; repita la medición.")
         g.lampara = y
         g.oscuro = None  # cualquier oscuro anterior ya no corresponde
 

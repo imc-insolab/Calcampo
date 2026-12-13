@@ -2,7 +2,7 @@ import numpy as np
 
 from calcampo.calibracion import analizar
 from calcampo.equipo import EquipoSimulado
-from calcampo.medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
+from calcampo.medicion import ConfigMedicion, _medir, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
 from calcampo.picos import SATURADO_DESCARTADO, SATURADO_ESTIMADO
 
 COEF_REALES = (340.0, 0.36, -1.5e-5, -1.0e-9)
@@ -84,3 +84,32 @@ def test_espectro_crudo_fuera_de_rango_se_rechaza():
         validar_crudo(np.array([-5000.0, 1000.0]), 65535)
     with pytest.raises(EspectroInvalido):
         validar_crudo(np.array([0.0, 9.7e6]), 65535)
+
+
+def test_lampara_que_sube_despues_del_plan_acorta_el_tiempo_hasta_no_saturar():
+    # La lámpara se calienta entre la exploración y la medición: las líneas suben 12 veces.
+    eq = EquipoSimulado()
+    cfg = ConfigMedicion()
+    plan = planificar(eq, cfg)
+    eq.factor_intensidad = 12.0
+    medir_lampara(eq, plan, cfg)
+    sat = eq.info.saturacion
+    assert any(g.reintentos >= 4 for g in plan.grupos)  # con el límite anterior (4 × 0,6) no alcanzaba
+    for g in plan.grupos:
+        for px in g.pixeles_picos:
+            i = int(round(px))
+            assert g.lampara[i - 3: i + 4].max() < 0.98 * sat
+    assert not any("quedó saturado" in a for a in plan.avisos)
+
+
+def test_grupo_que_sigue_saturado_se_avisa_y_su_tiempo_es_el_de_la_lectura():
+    eq = EquipoSimulado(tiempo_min_us=1000)
+    cfg = ConfigMedicion()
+    plan = planificar(eq, cfg)
+    eq.factor_intensidad = 1e5  # nada alcanza a dejar de saturar
+    medir_lampara(eq, plan, cfg)
+    assert any("quedó saturado" in a for a in plan.avisos)
+    for g in plan.grupos:
+        # Con el tiempo informado, la lectura vuelve a dar el mismo espectro (salvo ruido)
+        y = _medir(eq, g.tiempo_us, g.promedios)
+        assert np.allclose(y, g.lampara, rtol=0.02, atol=200)
