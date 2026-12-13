@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import traceback
 from datetime import datetime
@@ -91,6 +92,8 @@ def resultado_a_dict(r: Resultado) -> dict:
         "regla_decision": r.regla_decision,
     }
 
+
+NO_SE_DETECTA = "No se detecta el espectrómetro."
 
 MENSAJE_ENCENDER = ("Encienda la lámpara de calibración, conecte la fibra y espere unos 5 minutos a que se "
                     "caliente y estabilice (Ocean indica ≈ 1 minuto para la HG-1; otras lámparas Hg-Ar tardan más). Al pulsar «Medir lámpara» se pregunta qué lámpara es.")
@@ -457,8 +460,9 @@ class Sesion:
                     self.equipo = self._observar(EquipoSimulado(**opciones))
                 else:
                     self.equipo = self._observar(EquipoOceanDirect(numero_serie))
-            except SinEquipo as e:
-                self.etapa, self.error, self.mensaje = SIN_EQUIPO, str(e), "No se pudo conectar el equipo."
+            except Exception as e:  # al usuario solo se le dice que no hay equipo; el detalle va al registro
+                print(f"[calcampo] No se pudo conectar: {type(e).__name__}: {e}", file=sys.stderr)
+                self.etapa, self.error, self.mensaje = SIN_EQUIPO, NO_SE_DETECTA, NO_SE_DETECTA
                 return
             self.simulado = simulado
             self.error = None
