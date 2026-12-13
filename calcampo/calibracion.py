@@ -7,7 +7,12 @@ Flujo:
 4. Tolerancia = factor × resolución, con la resolución medida del FWHM de
    los propios picos (y comparada con la que se espera del equipo).
 5. Coeficientes recomendados: se ajusta una corrección polinómica sobre los
-   coeficientes vigentes, con un orden que depende de cuántas líneas hay.
+   coeficientes vigentes, con un orden que depende de cuántas líneas hay y de
+   qué fracción del detector cubren (fuera de ese tramo la corrección es una
+   extrapolación: un orden alto puede desviarse varios nm en los extremos).
+6. Rango: tramo del detector calibrado (interpolación) frente al rango total
+   del equipo, y cuánto cambian los coeficientes nuevos la λ de cada píxel,
+   sobre todo en las zonas sin líneas, donde no se puede comprobar.
 """
 
 from __future__ import annotations
@@ -21,6 +26,12 @@ from .lineas import LAMPARA_POR_DEFECTO, LineaReferencia, cargar_lineas, lineas_
 from .picos import NORMAL, SATURADO_DESCARTADO, SATURADO_ESTIMADO, Pico, detectar_picos
 
 ORDEN_MAXIMO = 3  # los equipos Ocean usan un polinomio de orden 3
+
+# Orden máximo de la corrección según la fracción del detector que cubren las
+# líneas usadas: (cobertura mínima, orden). Con poca cobertura una corrección
+# cúbica se ajusta bien dentro del tramo pero se dispara fuera de él.
+ORDEN_POR_COBERTURA = ((0.70, 3), (0.50, 2), (0.0, 1))
+PUNTOS_CURVA_CAMBIO = 300  # puntos de la curva "cambio de λ por píxel" que se guardan
 
 
 @dataclass
@@ -74,6 +85,7 @@ class Resultado:
     error_estandar_nm: float | None = None  # del ajuste, con los grados de libertad
     lampara: str = LAMPARA_POR_DEFECTO  # lámpara con la que se midió
     lineas_referencia: tuple = field(default=(), repr=False)  # líneas de esa lámpara (útiles y vecinas)
+    rango: dict | None = None  # ver `analizar_rango`
 
 
 def _dispersion_local(coeficientes, pixel):
@@ -96,6 +108,107 @@ def orden_para(n_lineas: int, orden_maximo: int = ORDEN_MAXIMO) -> int | None:
     else:
         orden = n_lineas - 2
     return min(orden, orden_maximo)
+
+
+def cobertura_de(pixeles, n_pix: int) -> float:
+    """Fracción del detector entre el primer y el último píxel de `pixeles`."""
+    pixeles = np.asarray(list(pixeles), float)
+    if len(pixeles) < 2 or n_pix < 2:
+        return 0.0
+    return float((pixeles.max() - pixeles.min()) / (n_pix - 1))
+
+
+def orden_por_cobertura(cobertura: float) -> int:
+    """Orden máximo de la corrección para una cobertura dada (ver ORDEN_POR_COBERTURA)."""
+    for minimo, orden in ORDEN_POR_COBERTURA:
+        if cobertura >= minimo:
+            return orden
+    return 1
+
+
+def orden_correccion(pixeles, n_pix: int, orden_maximo: int = ORDEN_MAXIMO) -> int | None:
+    """Orden de la corrección: el menor entre el que permite el número de líneas y la cobertura."""
+    pixeles = list(pixeles)
+    orden = orden_para(len(pixeles), orden_maximo)
+    if orden is None or len(pixeles) < 2:
+        return orden
+    return min(orden, orden_por_cobertura(cobertura_de(pixeles, n_pix)))
+
+
+def analizar_rango(coef_actuales, coef_nuevos, pixeles_lineas, lambdas_lineas, n_pix: int,
+                   tolerancia_nm: float | None) -> dict:
+    """Rango total del equipo frente al tramo calibrado, y cambio de λ por píxel.
+
+    El tramo calibrado va de la primera a la última línea usada en el ajuste:
+    ahí la λ está comprobada (interpolación). Fuera de él no hay líneas y la λ
+    no se puede comprobar (extrapolación). `cambio` es λ(nuevos) − λ(actuales)
+    en cada píxel: dentro del tramo está confirmado por las líneas; fuera, no.
+    """
+    p = np.arange(n_pix, dtype=float)
+    lam = evaluar_polinomio(coef_actuales, p)
+    lam_nueva = lam if coef_nuevos is None else evaluar_polinomio(coef_nuevos, p)
+    eje = lam_nueva  # el eje que tendrá el equipo si se graban los coeficientes
+    datos = {
+        "n_pixeles": int(n_pix),
+        "equipo_nm": [float(eje[0]), float(eje[-1])],
+        "calibrado": None,
+        "zonas_sin_lineas": [],
+        "cambio_max_calibrado_nm": None,
+        "cambio_primer_pixel_nm": None,
+        "cambio_ultimo_pixel_nm": None,
+        "extrapolacion_supera_tolerancia": False,
+        "curva_cambio": None,
+    }
+    if coef_nuevos is not None:
+        cambio = lam_nueva - lam
+        datos["cambio_primer_pixel_nm"] = float(cambio[0])
+        datos["cambio_ultimo_pixel_nm"] = float(cambio[-1])
+        paso = max(1, n_pix // PUNTOS_CURVA_CAMBIO)
+        idx = np.unique(np.r_[np.arange(0, n_pix, paso), n_pix - 1])
+        datos["curva_cambio"] = {
+            "pixel": [int(i) for i in idx],
+            "lambda_nm": [round(float(eje[i]), 3) for i in idx],
+            "cambio_nm": [round(float(cambio[i]), 4) for i in idx],
+        }
+    else:
+        cambio = None
+
+    pix = np.asarray(list(pixeles_lineas), float)
+    if len(pix) == 0:
+        datos["zonas_sin_lineas"] = [_zona(0, n_pix - 1, eje, cambio, n_pix)]
+        return datos
+    p0, p1 = float(pix.min()), float(pix.max())
+    lam_lineas = np.asarray(list(lambdas_lineas), float)
+    datos["calibrado"] = {
+        "pixel": [p0, p1],
+        "nm": [float(lam_lineas.min()), float(lam_lineas.max())],
+        "fraccion": cobertura_de(pix, n_pix),
+        "lineas": int(len(pix)),
+    }
+    dentro = (p >= p0) & (p <= p1)
+    if cambio is not None and dentro.any():
+        datos["cambio_max_calibrado_nm"] = float(np.max(np.abs(cambio[dentro])))
+    zonas = []
+    if p0 > 0:
+        zonas.append(_zona(0, int(np.floor(p0)), eje, cambio, n_pix))
+    if p1 < n_pix - 1:
+        zonas.append(_zona(int(np.ceil(p1)), n_pix - 1, eje, cambio, n_pix))
+    datos["zonas_sin_lineas"] = zonas
+    if tolerancia_nm is not None:
+        datos["extrapolacion_supera_tolerancia"] = any(
+            z["cambio_max_nm"] is not None and z["cambio_max_nm"] > tolerancia_nm for z in zonas
+        )
+    return datos
+
+
+def _zona(i0: int, i1: int, eje, cambio, n_pix: int) -> dict:
+    tramo = slice(i0, i1 + 1)
+    return {
+        "pixel": [int(i0), int(i1)],
+        "nm": [float(eje[i0]), float(eje[i1])],
+        "fraccion": float((i1 - i0) / max(n_pix - 1, 1)),
+        "cambio_max_nm": None if cambio is None else float(np.max(np.abs(cambio[tramo]))),
+    }
 
 
 def _ventana_mezcla(linea: LineaReferencia, otra: LineaReferencia) -> float:
@@ -182,7 +295,7 @@ def emparejar_iterativo(picos, coeficientes, lineas, radio_nm, resolucion_nm, n_
             break
         p = np.array([pk.pixel for _, pk in pares])
         delta = np.array([l.longitud_onda for l, _ in pares]) - evaluar_polinomio(coeficientes, p)
-        orden = orden_para(len(pares), orden_maximo)
+        orden = orden_correccion(p, n_pix, orden_maximo)
         coef_prov = _sumar(coeficientes, _ajustar_correccion(p, delta, np.ones_like(p), orden, n_pix))
         nuevos = emparejar(picos, coef_prov, lineas, radio_fino, resolucion_nm)
         if [l for l, _ in nuevos] == [l for l, _ in pares]:
@@ -297,9 +410,10 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
     para_ajuste = [c for c in comparaciones if c.estado != SATURADO_DESCARTADO]
     pares_ajuste = [(c, p) for (l, p), c in zip(pares, comparaciones) if c in para_ajuste]
     n_confiables = sum(1 for c in para_ajuste if c.estado == NORMAL)
-    orden = orden_para(len(para_ajuste), config.orden_maximo)
+    orden_lineas = orden_para(len(para_ajuste), config.orden_maximo)
+    orden = orden_correccion([c.pixel for c in para_ajuste], n_pix, config.orden_maximo)
     coef_nuevos = None
-    cobertura = 0.0
+    cobertura = cobertura_de([c.pixel for c in para_ajuste], n_pix)
 
     if orden is not None and n_confiables >= 1:
         p = np.array([c.pixel for c in para_ajuste])
@@ -317,7 +431,6 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
             c.medida_nueva_nm = float(evaluar_polinomio(coef_nuevos, c.pixel))
             c.desviacion_nueva_nm = c.medida_nueva_nm - c.referencia_nm
 
-        cobertura = float((p.max() - p.min()) / (n_pix - 1)) if len(p) > 1 else 0.0
         if orden == 0:
             avisos.append("Solo hay una línea utilizable: la corrección es un desplazamiento constante.")
         if cobertura < 0.5:
@@ -325,7 +438,13 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
                 f"Las líneas usadas cubren solo el {cobertura:.0%} del detector: fuera de ese "
                 "intervalo la corrección es una extrapolación."
             )
-        if orden < ORDEN_MAXIMO:
+        if orden_lineas is not None and orden < orden_lineas:
+            avisos.append(
+                f"Las líneas cubren el {cobertura:.0%} del detector: la corrección se limita a orden {orden} "
+                f"(con {len(para_ajuste)} líneas podría ser de orden {orden_lineas}) para no desviar la λ "
+                "fuera del tramo con líneas; se conserva la curvatura de los coeficientes vigentes."
+            )
+        elif orden < ORDEN_MAXIMO:
             avisos.append(
                 f"Con {len(para_ajuste)} líneas la corrección es de orden {orden}; "
                 "se conserva la curvatura de los coeficientes vigentes."
@@ -359,7 +478,24 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
         if gl > 0:
             error_estandar = float(np.sqrt(np.sum(res**2) / gl))
 
+    usadas_rango = [c for c in comparaciones if c.usada_en_ajuste]
+    rango = analizar_rango(
+        coef, coef_nuevos, [c.pixel for c in usadas_rango], [c.referencia_nm for c in usadas_rango],
+        n_pix, tolerancia,
+    )
+    if rango["extrapolacion_supera_tolerancia"]:
+        cal = rango["calibrado"]
+        for z in rango["zonas_sin_lineas"]:
+            if z["cambio_max_nm"] is not None and z["cambio_max_nm"] > tolerancia:
+                avisos.append(
+                    f"Los coeficientes nuevos corrigen {cal['nm'][0]:.1f}–{cal['nm'][1]:.1f} nm, donde hay líneas. "
+                    f"Entre {z['nm'][0]:.1f} y {z['nm'][1]:.1f} nm no hay líneas y mueven la λ hasta "
+                    f"{z['cambio_max_nm']:.2f} nm (más que la tolerancia de {tolerancia:.2f} nm) sin poder "
+                    "comprobarlo. Si va a medir en ese tramo, verifíquelo con una lámpara que tenga líneas ahí."
+                )
+
     return Resultado(
+        rango=rango,
         r2=r2,
         error_estandar_nm=error_estandar,
         numero_serie=espectro.numero_serie,
@@ -378,3 +514,49 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
         lampara=normalizar_lampara(config.lampara),
         lineas_referencia=config.lineas_referencia(),
     )
+
+
+def cobertura_lamparas(longitudes_onda, resolucion_nm: float | None = None) -> list[dict]:
+    """Antes de medir: qué cubriría cada lámpara en este equipo.
+
+    Para cada lámpara cuenta las líneas útiles que caen en el rango del equipo
+    (sin las que, con la resolución dada, se mezclarían con una vecina), la
+    fracción del detector que abarcan y el orden de corrección que eso permite.
+    Es una estimación: una línea puede quedar fuera si es débil o satura.
+    """
+    from .lineas import LAMPARAS, NOMBRES_LAMPARAS
+
+    lam = np.asarray(longitudes_onda, float)
+    n_pix = len(lam)
+    creciente = lam[-1] >= lam[0]
+    eje = lam if creciente else lam[::-1]
+    pix = np.arange(n_pix, dtype=float) if creciente else np.arange(n_pix, dtype=float)[::-1]
+    lo, hi = float(eje[0]), float(eje[-1])
+    salida = []
+    for clave in LAMPARAS:
+        todas = lineas_en_rango(lo, hi, cargar_lineas(clave))
+        utiles = []
+        for l in todas:
+            if not l.util:
+                continue
+            if resolucion_nm and any(
+                o is not l and abs(o.longitud_onda - l.longitud_onda) < _ventana_mezcla(l, o) * resolucion_nm
+                for o in todas
+            ):
+                continue
+            utiles.append(l)
+        pixeles = [float(np.interp(l.longitud_onda, eje, pix)) for l in utiles]
+        cobertura = cobertura_de(pixeles, n_pix)
+        salida.append({
+            "clave": clave,
+            "nombre": NOMBRES_LAMPARAS[clave],
+            "lineas": len(utiles),
+            "prioritarias": sum(1 for l in utiles if l.prioritaria),
+            "nm": [min(l.longitud_onda for l in utiles), max(l.longitud_onda for l in utiles)] if utiles else None,
+            "fraccion": cobertura,
+            "orden_maximo": orden_correccion(pixeles, n_pix),
+        })
+    mejor = max(salida, key=lambda d: (round(d["fraccion"], 2), d["lineas"]), default=None)
+    for d in salida:
+        d["recomendada"] = bool(mejor and d is mejor and d["lineas"] > 0)
+    return salida

@@ -480,6 +480,7 @@ function pintarResultado(id, r, tipo, coefCambiados) {
       <div><small>R² del ajuste nuevo</small><b>${r.r2 == null ? "—" : Number(r.r2).toFixed(8)}</b></div>` : ""}
     </div>
     <svg id="graf-${tipo}" viewBox="0 0 600 260" role="img" aria-label="Espectro medido con las líneas de referencia"></svg>
+    ${htmlRango(r, tipo)}
     <h3>Desviación por línea</h3>
     <div class="tabla"><table>
       <tr><th>Línea (nm)</th><th>Medida</th><th>Desviación</th><th>Pasa</th>${tipo === "inicial" ? "<th>Con coef. nuevos</th>" : ""}<th>Grupo</th><th>Integración</th><th></th></tr>
@@ -514,6 +515,56 @@ function pintarResultado(id, r, tipo, coefCambiados) {
   $(id).innerHTML = h;
   $(id).querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => copiar(b));
   if (r.lineas && r.lineas.length) dibujar(tipo, r);
+}
+
+// Rango total del equipo frente al tramo calibrado (con líneas: interpolación) y, con
+// coeficientes nuevos, cuánto cambian la λ de cada píxel (sin comprobar donde no hay líneas).
+const pct = v => v == null ? "—" : `${Math.round(v * 100)} %`;
+function htmlRango(r, tipo) {
+  const g = r.rango; if (!g) return "";
+  const [e0, e1] = g.equipo_nm, cal = g.calibrado, tol = r.tolerancia_nm;
+  const conCambio = tipo === "inicial" && g.curva_cambio;
+  const W = 600, mi = 44, md = 12, H = conCambio ? 210 : 70;
+  const X = v => mi + (v - e0) / (e1 - e0) * (W - mi - md);
+  let s = `<defs><pattern id="rayas-${tipo}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#eef1f4"/><line x1="0" y1="0" x2="0" y2="6" stroke="#b8c1ca" stroke-width="2"/></pattern></defs>`;
+  // Barra: rango total del equipo
+  const yb = 22, hb = 18;
+  s += `<rect x="${X(e0)}" y="${yb}" width="${X(e1) - X(e0)}" height="${hb}" fill="url(#rayas-${tipo})" stroke="#8a94a0"/>`;
+  if (cal) s += `<rect x="${X(cal.nm[0])}" y="${yb}" width="${Math.max(2, X(cal.nm[1]) - X(cal.nm[0]))}" height="${hb}" fill="#cfe3f1" stroke="#0f3d5c"/>`;
+  for (const l of r.lineas || []) {
+    const color = l.pasa == null ? "#8a94a0" : l.pasa ? "#1d7a46" : "#b3261e";
+    s += `<line x1="${X(l.referencia_nm)}" x2="${X(l.referencia_nm)}" y1="${yb - 6}" y2="${yb + hb}" stroke="${color}" stroke-width="2"><title>${l.elemento} ${l.referencia_nm} nm</title></line>`;
+  }
+  s += `<text x="${X(e0)}" y="${yb + hb + 14}" font-size="11" fill="#5b6876">${fmt(e0, 1)}</text><text x="${X(e1)}" y="${yb + hb + 14}" font-size="11" text-anchor="end" fill="#5b6876">${fmt(e1, 1)} nm</text>`;
+  if (cal) s += `<text x="${(X(cal.nm[0]) + X(cal.nm[1])) / 2}" y="${yb - 9}" font-size="11" text-anchor="middle" fill="#0f3d5c" font-weight="600">calibrado ${pct(cal.fraccion)}</text>`;
+  s += `<text x="4" y="${yb + 13}" font-size="10" fill="#5b6876">equipo</text>`;
+  // Curva: cambio de λ por píxel con los coeficientes nuevos
+  if (conCambio) {
+    const c = g.curva_cambio, y0 = 80, y1 = H - 22;
+    const lim = Math.max(tol || 0, ...c.cambio_nm.map(Math.abs), 1e-3) * 1.15;
+    const Y = v => (y0 + y1) / 2 - v / lim * (y1 - y0) / 2;
+    for (const z of g.zonas_sin_lineas) s += `<rect x="${X(z.nm[0])}" y="${y0}" width="${Math.max(1, X(z.nm[1]) - X(z.nm[0]))}" height="${y1 - y0}" fill="url(#rayas-${tipo})" opacity=".7"/>`;
+    if (tol) s += `<rect x="${mi}" y="${Y(tol)}" width="${W - mi - md}" height="${Y(-tol) - Y(tol)}" fill="#1d7a46" opacity=".08"/>`
+      + `<line x1="${mi}" x2="${W - md}" y1="${Y(tol)}" y2="${Y(tol)}" stroke="#1d7a46" stroke-dasharray="4 3"/><line x1="${mi}" x2="${W - md}" y1="${Y(-tol)}" y2="${Y(-tol)}" stroke="#1d7a46" stroke-dasharray="4 3"/>`
+      + `<text x="${W - md}" y="${Y(tol) - 3}" font-size="10" text-anchor="end" fill="#1d7a46">± tolerancia</text>`;
+    s += `<line x1="${mi}" x2="${W - md}" y1="${Y(0)}" y2="${Y(0)}" stroke="#8a94a0"/>`;
+    s += `<polyline points="${c.lambda_nm.map((v, i) => `${X(v).toFixed(1)},${Y(c.cambio_nm[i]).toFixed(1)}`).join(" ")}" fill="none" stroke="#0f3d5c" stroke-width="1.6"/>`;
+    s += `<text x="${mi - 4}" y="${Y(lim / 1.15) + 4}" font-size="10" text-anchor="end" fill="#5b6876">${fmtS(lim / 1.15, 2)}</text><text x="${mi - 4}" y="${Y(-lim / 1.15) + 4}" font-size="10" text-anchor="end" fill="#5b6876">${fmtS(-lim / 1.15, 2)}</text><text x="${mi - 4}" y="${Y(0) + 4}" font-size="10" text-anchor="end" fill="#5b6876">0</text>`;
+    s += `<text x="${mi}" y="${y0 - 6}" font-size="11" fill="#5b6876">Cambio de λ con los coeficientes nuevos (nm)</text>`;
+    s += `<text x="${X(e0)}" y="${H - 6}" font-size="11" fill="#5b6876">${fmt(e0, 0)}</text><text x="${X(e1)}" y="${H - 6}" font-size="11" text-anchor="end" fill="#5b6876">${fmt(e1, 0)} nm</text>`;
+  }
+  const filas = [`<li><b>Rango del equipo:</b> ${fmt(e0, 1)}–${fmt(e1, 1)} nm (${g.n_pixeles} píxeles).</li>`];
+  filas.push(cal
+    ? `<li><b>Calibrado (interpolación, con líneas):</b> ${fmt(cal.nm[0], 1)}–${fmt(cal.nm[1], 1)} nm, píxeles ${Math.round(cal.pixel[0])}–${Math.round(cal.pixel[1])}: <b>${pct(cal.fraccion)}</b> del detector, ${cal.lineas} líneas.${conCambio && g.cambio_max_calibrado_nm != null ? ` Cambio máximo con los coeficientes nuevos: ${fmt(g.cambio_max_calibrado_nm, 3)} nm (comprobado por las líneas).` : ""}</li>`
+    : `<li><b>Calibrado:</b> ninguna línea usada.</li>`);
+  for (const z of g.zonas_sin_lineas) {
+    const supera = conCambio && tol != null && z.cambio_max_nm > tol;
+    filas.push(`<li${supera ? ' style="color:var(--aviso);font-weight:600"' : ""}><b>Sin líneas (extrapolación, sin comprobar):</b> ${fmt(z.nm[0], 1)}–${fmt(z.nm[1], 1)} nm, ${pct(z.fraccion)} del detector.${conCambio && z.cambio_max_nm != null ? ` Los coeficientes nuevos mueven la λ hasta ${fmt(z.cambio_max_nm, 3)} nm${supera ? ` (más que la tolerancia de ${fmt(tol, 3)} nm)` : ""}.` : ""}</li>`);
+  }
+  if (conCambio) filas.push(`<li>Cambio en el primer píxel: ${fmtS(g.cambio_primer_pixel_nm, 3)} nm · en el último: ${fmtS(g.cambio_ultimo_pixel_nm, 3)} nm.</li>`);
+  return `<h3>Rango calibrado</h3>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rango del equipo frente al tramo calibrado">${s}</svg>
+    <ul class="nota" style="padding-left:18px;margin-top:4px">${filas.join("")}</ul>`;
 }
 
 function pintarFabrica(e) {
@@ -556,6 +607,10 @@ async function dibujar(tipo, r) {
   for (let v = Math.ceil(x0 / inc) * inc; v <= x1; v += inc)
     s += `<line x1="${X(v)}" x2="${X(v)}" y1="${m.a}" y2="${H - m.b}" stroke="#eef1f4"/><text x="${X(v)}" y="${H - 10}" font-size="11" text-anchor="middle" fill="#5b6876">${Math.round(v)}</text>`;
   s += `<text x="${W - m.d}" y="${H - 10}" font-size="11" text-anchor="end" fill="#5b6876">nm</text>`;
+  for (const z of (r.rango && r.rango.zonas_sin_lineas) || []) {
+    const a = Math.max(x0, Math.min(x1, z.nm[0])), b = Math.max(x0, Math.min(x1, z.nm[1]));
+    if (b > a) s += `<rect x="${X(a)}" y="${m.a}" width="${X(b) - X(a)}" height="${H - m.a - m.b}" fill="#eef1f4"><title>Sin líneas: extrapolación</title></rect>`;
+  }
   for (const l of r.lineas) {
     const color = l.pasa == null ? "#8a94a0" : l.pasa ? "#1d7a46" : "#b3261e";
     s += `<line x1="${X(l.referencia_nm)}" x2="${X(l.referencia_nm)}" y1="${m.a}" y2="${H - m.b}" stroke="${color}" stroke-dasharray="3 3" opacity=".8"><title>${l.elemento} ${l.referencia_nm} nm: ${fmtS(l.desviacion_nm, 4)} nm</title></line>`;
@@ -639,8 +694,15 @@ const NOMBRES_CORR = { correccion_oscuro_electrico: "oscuro eléctrico", correcc
 function preguntarCorrecciones(e) {
   // La lámpara: sin elegir en la primera lectura (el usuario debe indicarla); luego, la ya elegida.
   const elegida = e.lampara || e.lampara_inicial || "";
-  $("k-lamparas").innerHTML = e.lamparas.map(l =>
-    `<label class="check"><input type="radio" name="k-lampara" value="${esc(l.clave)}"${l.clave === elegida ? " checked" : ""}> ${esc(l.nombre)}</label>`).join("");
+  const cob = {}; for (const c of (e.equipo && e.equipo.lamparas_cobertura) || []) cob[c.clave] = c;
+  $("k-lamparas").innerHTML = e.lamparas.map(l => {
+    const c = cob[l.clave];
+    const det = !c ? "" : c.lineas === 0 ? "sin líneas en el rango de este equipo"
+      : `${c.lineas} líneas · ${fmt(c.nm[0], 0)}–${fmt(c.nm[1], 0)} nm · cubre ${pct(c.fraccion)} del detector`
+        + (c.orden_maximo != null && c.orden_maximo < 3 ? ` · corrección hasta orden ${c.orden_maximo}` : "");
+    return `<label class="check" style="align-items:flex-start"><input type="radio" name="k-lampara" value="${esc(l.clave)}"${l.clave === elegida ? " checked" : ""}>
+      <span>${esc(l.nombre)}${c && c.recomendada ? ' <b style="color:var(--ok)">· la que mejor cubre este equipo</b>' : ""}${det ? `<br><small style="color:var(--suave)">${det}</small>` : ""}</span></label>`;
+  }).join("") + (Object.keys(cob).length ? `<p class="nota" style="margin-top:0">Estimado con el rango y la resolución del equipo; una línea débil o saturada puede quedar fuera.</p>` : "");
   document.querySelectorAll('input[name="k-lampara"]').forEach(r => r.addEventListener("change", revisarLampara));
   revisarLampara();
   const c = e.adquisicion.config;
@@ -659,8 +721,13 @@ function revisarLampara() {
   const l = lamparaElegida(), inicial = estado && estado.lampara_inicial, aviso = $("k-aviso-lampara");
   $("k-medir").disabled = !l;
   const distinta = l && inicial && l !== inicial && estado.tipo === "verificacion";
+  const cob = (estado && estado.equipo && estado.equipo.lamparas_cobertura) || [];
+  const c = cob.find(x => x.clave === l), mejor = cob.find(x => x.recomendada);
+  const poca = c && mejor && mejor.clave !== l && (c.lineas === 0 || (c.fraccion < 0.5 && mejor.fraccion - c.fraccion >= 0.15));
   aviso.textContent = !l ? "Elija la lámpara para poder medir."
-    : distinta ? `La primera lectura se hizo con la lámpara ${inicial}: para comparar antes y después, use la misma.` : "";
+    : distinta ? `La primera lectura se hizo con la lámpara ${inicial}: para comparar antes y después, use la misma.`
+    : c && c.lineas === 0 ? `La lámpara ${l} no tiene líneas en el rango de este equipo${mejor && mejor.lineas ? `: use ${mejor.clave}` : ""}.`
+    : poca ? `Con ${l} las líneas cubren solo el ${pct(c.fraccion)} del detector; fuera de ese tramo no se puede comprobar la calibración. Si la tiene, ${mejor.clave} cubre el ${pct(mejor.fraccion)}.` : "";
   aviso.classList.toggle("oculto", !aviso.textContent);
 }
 function correccionesElegidas() {
