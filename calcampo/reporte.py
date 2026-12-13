@@ -150,14 +150,20 @@ def _tabla_adquisicion(r: dict) -> str:
         partes.append('<table class="datos"><tr><th>Parámetro</th><th>Usado</th><th>Recomendado</th></tr>'
                       + "".join(filas) + "</table>")
     if grupos:
+        con_lineas = all("lineas" in g for g in grupos)  # reportes anteriores no lo tienen
         filas = "".join(
             f"<tr><td>{i}</td><td>{g['tiempo_us'] / 1000:g}</td><td>{g['promedios']}</td><td>{g['picos']}</td>"
-            f"<td>{n(100 * g['maximo_lampara'] / g['saturacion'], 0) + ' %' if g.get('saturacion') else '—'}</td>"
+            + (f"<td>{g['lineas']}</td>" if con_lineas else "")
+            + f"<td>{n(100 * g['maximo_lampara'] / g['saturacion'], 0) + ' %' if g.get('saturacion') else '—'}</td>"
             f"<td>{g.get('reintentos', 0)}</td></tr>"
             for i, g in enumerate(grupos, 1))
         partes.append('<table class="datos" style="margin-top:6px"><tr><th>Grupo</th><th>Tiempo de integración (ms)</th>'
-                      "<th>Promedios</th><th>Picos</th><th>Cima de sus picos (% saturación)</th><th>Reintentos</th></tr>"
+                      "<th>Promedios</th><th>Picos buscados</th>"
+                      + ("<th>Líneas identificadas</th>" if con_lineas else "")
+                      + "<th>Cima de sus picos (% saturación)</th><th>Reintentos</th></tr>"
                       + filas + "</table>")
+        if con_lineas:
+            partes.append(_nota_picos_sin_linea(r, grupos))
         extra = []
         if adq and adq.get("exploracion_ms") is not None:
             extra.append(f"exploración inicial con {adq['exploracion_ms']:g} ms")
@@ -170,6 +176,28 @@ def _tabla_adquisicion(r: dict) -> str:
             partes.append(f'<p class="peq">{e("; ".join(extra)).capitalize()}.</p>')
     partes.append("</div>")
     return "".join(partes)
+
+
+def _nota_picos_sin_linea(r: dict, grupos: list[dict]) -> str:
+    """Explica la diferencia entre los picos medidos de cada grupo y las líneas de la tabla de desviaciones."""
+    textos = []
+    sin = r.get("picos_sin_identificar") or []
+    if sin:
+        def uno(p):
+            donde = f"{n(p['lambda_nm'], 2)} nm" if p.get("lambda_nm") is not None else f"píxel {n(p['pixel'], 1)}"
+            cerca = f", cerca de {p['linea_cercana']} nm" if p.get("linea_cercana") else ", sin línea de referencia cerca"
+            return f"{donde} (grupo {p['grupo']}{cerca})"
+        textos.append(f"{len(sin)} picos medidos no se usan y no aparecen en la tabla de desviaciones: "
+                      f"{'; '.join(uno(p) for p in sin)}. Los que están cerca de una línea de referencia se descartan "
+                      "porque con la resolución del equipo pueden ser la mezcla de esa línea con una vecina, o porque "
+                      "el emparejamiento era ambiguo; los demás no corresponden a ninguna línea Hg-Ar de la lista.")
+    perdidos = sum(g.get("no_encontrados", 0) for g in grupos)
+    if perdidos:
+        textos.append(f"{perdidos} {'pico previsto' if perdidos == 1 else 'picos previstos'} en la exploración no se volvió a detectar como pico separado en la medición de su grupo." if perdidos == 1 else f"{perdidos} picos previstos en la exploración no se volvieron a detectar como picos separados en la medición de su grupo.")
+    repetidos = sum(g.get("repetidos", 0) for g in grupos)
+    if repetidos:
+        textos.append(f"{repetidos} picos se midieron en dos grupos; en la tabla de desviaciones figuran con el primero.")
+    return "".join(f'<p class="peq">{e(t)}</p>' for t in textos)
 
 
 def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool) -> str:

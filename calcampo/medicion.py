@@ -372,6 +372,8 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
             cercanos = [p for p in encontrados if abs(p.pixel - objetivo) <= 3]
             if cercanos:
                 elegido = min(cercanos, key=lambda p: abs(p.pixel - objetivo))
+                if float(elegido.pixel) in tomados:
+                    continue  # dos picos previstos muy juntos resultaron ser el mismo en este grupo
                 picos.append(elegido)
                 tomados.append(float(elegido.pixel))
         pixeles_por_grupo.append(tomados)
@@ -407,13 +409,31 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
     return Medicion(espectro, picos, plan.grupos, avisos, hallazgos)
 
 
-def parametros_por_linea(lineas: list[dict], grupos: list[dict]) -> None:
-    """Agrega a cada línea el tiempo de integración, los promedios y el grupo con que se midió su pico."""
+def parametros_por_linea(lineas: list[dict], grupos: list[dict], longitudes_onda=None) -> list[dict]:
+    """Agrega a cada línea el tiempo de integración, los promedios y el grupo con que se midió su pico.
+
+    También anota en cada grupo cuántas de sus líneas se identificaron y devuelve los picos medidos
+    que no coinciden con ninguna línea de referencia (no entran en la evaluación)."""
     for l in lineas:
         for i, g in enumerate(grupos, 1):
             if any(abs(l["pixel"] - p) < 1e-6 for p in g.get("pixeles", [])):
                 l["grupo"], l["tiempo_ms"], l["promedios"] = i, g["tiempo_us"] / 1000, g["promedios"]
                 break
+    sin_identificar = []
+    for i, g in enumerate(grupos, 1):
+        if "pixeles" not in g:
+            continue
+        g["lineas"] = sum(1 for l in lineas if l.get("grupo") == i)
+        g["no_encontrados"] = g["picos"] - len(g["pixeles"])
+        # El mismo pico tomado también en otro grupo: su línea quedó asignada a ese grupo.
+        g["repetidos"] = sum(1 for p in g["pixeles"]
+                             if any(abs(l["pixel"] - p) < 1e-6 and l.get("grupo") != i for l in lineas))
+        for p in g["pixeles"]:
+            if all(abs(l["pixel"] - p) >= 1e-6 for l in lineas):
+                lam = None if longitudes_onda is None else float(np.interp(p, np.arange(len(longitudes_onda)), longitudes_onda))
+                sin_identificar.append({"grupo": i, "pixel": float(p), "lambda_nm": lam,
+                                        "tiempo_ms": g["tiempo_us"] / 1000})
+    return sorted(sin_identificar, key=lambda x: x["pixel"])
 
 
 def analizar_medicion(medicion: Medicion, config=None):

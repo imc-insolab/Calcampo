@@ -482,7 +482,8 @@ function pintarResultado(id, r, tipo, coefCambiados) {
         <td>${l.grupo ?? "—"}</td>
         <td>${l.tiempo_ms == null ? "—" : `${fmtG(l.tiempo_ms)} ms × ${l.promedios}`}</td>
         <td style="text-align:left">${ESTADOS[l.estado] || ""}</td></tr>`).join("")}
-    </table></div>`;
+    </table></div>
+    ${(r.picos_sin_identificar || []).length ? `<p class="nota">${r.picos_sin_identificar.length} picos medidos no se evalúan (posibles mezclas de líneas muy juntas o sin línea de referencia): ${r.picos_sin_identificar.map(p => `${fmt(p.lambda_nm, 2)} nm (grupo ${p.grupo}${p.linea_cercana ? `, cerca de ${p.linea_cercana}` : ""})`).join("; ")}.</p>` : ""}`;
   }
   if (tipo === "inicial" && r.coeficientes_recomendados) {
     const nombres = ["Intercepto (c0)", "1er coeficiente (c1)", "2do coeficiente (c2)", "3er coeficiente (c3)"];
