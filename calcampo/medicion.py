@@ -582,7 +582,8 @@ def grupos_usados(lineas: list[dict], grupos: list[dict]) -> list[dict]:
     usados = []
     for g in grupos:
         pixeles = g.get("pixeles", [])
-        suyas = [l for l in lineas if "grupo" not in l and any(abs(l["pixel"] - p) < 1e-6 for p in pixeles)]
+        suyas = [l for l in lineas if "grupo" not in l and l.get("fuente") in (None, g.get("fuente"))
+                 and any(abs(l["pixel"] - p) < 1e-6 for p in pixeles)]
         if not suyas:
             continue
         n = len(usados) + 1
@@ -604,5 +605,33 @@ def analizar_medicion(medicion: Medicion, config=None):
     hallazgos = list(medicion.hallazgos)
     hallazgos += diagnostico.revisar_fuente(resultado, medicion.picos, medicion.espectro.coeficientes,
                                             (float(lam.min()), float(lam.max())))
+    hallazgos += diagnostico.revisar_resultado(resultado)
+    return diagnostico.aplicar(resultado, hallazgos)
+
+
+def analizar_fuentes(fuentes: list[tuple[str, Medicion]], config=None):
+    """Análisis con varias fuentes de luz medidas con el mismo equipo (cada una con su oscuro).
+
+    Los picos de cada fuente se emparejan solo con las líneas de su lámpara y todas las líneas
+    entran en un único ajuste. El diagnóstico de fuente se hace para cada lámpara por separado."""
+    from types import SimpleNamespace
+
+    from .calibracion import analizar
+    from .lineas import cargar_lineas
+
+    if len(fuentes) == 1:
+        return analizar_medicion(fuentes[0][1], config)
+    referencia = fuentes[0][1]
+    resultado = analizar(referencia.espectro, config, fuentes=[(l, m.picos) for l, m in fuentes])
+    lam = referencia.espectro.longitudes_onda
+    avisos, hallazgos = [], []
+    for lampara, m in fuentes:
+        avisos += [f"[{lampara}] {a}" for a in m.avisos]
+        hallazgos += list(m.hallazgos)
+        una = SimpleNamespace(lampara=lampara, lineas_referencia=cargar_lineas(lampara),
+                              coeficientes_recomendados=resultado.coeficientes_recomendados,
+                              resolucion_medida_nm=resultado.resolucion_medida_nm)
+        hallazgos += diagnostico.revisar_fuente(una, m.picos, m.espectro.coeficientes, (float(lam.min()), float(lam.max())))
+    resultado.avisos[:0] = list(dict.fromkeys(avisos))
     hallazgos += diagnostico.revisar_resultado(resultado)
     return diagnostico.aplicar(resultado, hallazgos)

@@ -88,6 +88,7 @@ class ComparacionLinea:
     desv_una_lectura_nm: float | None = None  # dispersión del centro entre lecturas (una sola lectura)
     incertidumbre_nm: float | None = None  # U = k · √(u_ref² + u_rep² + u_res²)
     conformidad: str | None = None  # "conforme" / "sin_margen" / "no_conforme" (None: no se evalúa)
+    fuente: str | None = None  # lámpara con que se midió la línea (cuando hay varias fuentes)
 
 
 @dataclass
@@ -452,13 +453,20 @@ def _sumar(coeficientes, correccion):
     return coef
 
 
-def analizar(espectro: Espectro, config: Configuracion | None = None, picos: list[Pico] | None = None) -> Resultado:
+def analizar(espectro: Espectro, config: Configuracion | None = None, picos: list[Pico] | None = None,
+             fuentes: list[tuple[str, list[Pico]]] | None = None) -> Resultado:
     """Verifica la calibración de `espectro`.
 
     `picos` permite pasar picos ya medidos (por ejemplo, cada uno con su
     propio tiempo de integración); si no se dan, se detectan en el espectro.
+    `fuentes` (lámpara, picos) permite combinar varias fuentes de luz medidas con
+    el mismo equipo: los picos de cada una se emparejan solo con las líneas de su
+    lámpara, y todas las líneas entran en un único ajuste.
     """
     config = config or Configuracion()
+    if fuentes:
+        fuentes = [(normalizar_lampara(l), list(ps)) for l, ps in fuentes]
+        picos = [p for _, ps in fuentes for p in ps]
     avisos: list[str] = []
     coef = np.asarray(espectro.coeficientes, float)
     n_pix = len(espectro.intensidades)
@@ -505,8 +513,25 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
 
     tolerancia = config.factor_tolerancia * resolucion
     radio = config.radio_busqueda_nm or max(1.0, 3 * resolucion)
-    lineas = lineas_en_rango(*rango, config.lineas_referencia())
-    pares = emparejar_iterativo(picos, coef, lineas, radio, resolucion, n_pix, config.orden_maximo)
+    fuente_de: dict[int, str] = {}
+    if fuentes:
+        pares = []
+        for lamp, ps in fuentes:
+            lineas_l = lineas_en_rango(*rango, cargar_lineas(lamp))
+            for linea, pico in emparejar_iterativo(ps, coef, lineas_l, radio, resolucion, n_pix, config.orden_maximo):
+                pares.append((linea, pico))
+                fuente_de[id(pico)] = lamp
+        # Una misma línea medida con dos fuentes (p. ej. Hg en Hg-Ar y en Hg): se queda la más precisa.
+        mejores: dict[float, tuple] = {}
+        for linea, pico in pares:
+            otra = mejores.get(linea.longitud_onda)
+            if otra is None or (pico.estado == NORMAL, -pico.incertidumbre_pixel) > (otra[1].estado == NORMAL,
+                                                                                      -otra[1].incertidumbre_pixel):
+                mejores[linea.longitud_onda] = (linea, pico)
+        pares = sorted(mejores.values(), key=lambda lp: lp[1].pixel)
+    else:
+        lineas = lineas_en_rango(*rango, config.lineas_referencia())
+        pares = emparejar_iterativo(picos, coef, lineas, radio, resolucion, n_pix, config.orden_maximo)
 
     comparaciones = []
     for linea, pico in pares:
@@ -522,6 +547,7 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
             snr=pico.snr,
             estado=pico.estado,
             pasa=None if pico.estado == SATURADO_DESCARTADO else abs(desviacion) <= tolerancia,
+            fuente=fuente_de.get(id(pico)),
             **_componentes_linea(linea, pico, _dispersion_local(coef, pico.pixel)),
         ))
 
@@ -664,8 +690,9 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
         cobertura=cobertura,
         veredicto=veredicto,
         avisos=avisos,
-        lampara=normalizar_lampara(config.lampara),
-        lineas_referencia=config.lineas_referencia(),
+        lampara=" + ".join(l for l, _ in fuentes) if fuentes else normalizar_lampara(config.lampara),
+        lineas_referencia=(tuple(x for l, _ in fuentes for x in cargar_lineas(l)) if fuentes
+                           else config.lineas_referencia()),
     )
 
 

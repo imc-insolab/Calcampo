@@ -174,6 +174,11 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
                "dentro de 5 nm con ≥ 10 % de la intensidad", "calibracion.py, lineas.py", "criterio",
                "Dos gaussianas iguales separadas menos de 2σ ≈ 0,85 FWHM forman un solo pico (resultado exacto); "
                "más allá todavía desplazan el centro, de ahí el margen.", ()),
+    Fundamento("Varias fuentes de luz", "cada fuente con su oscuro; sus picos se emparejan solo con las líneas "
+               "de su lámpara; un único ajuste con todas; una línea repetida se toma de la medición más precisa",
+               "calibracion.py (analizar), medicion.py (analizar_fuentes)", "criterio",
+               "Amplía el tramo con líneas (menos extrapolación). Separar el emparejamiento por lámpara evita "
+               "asignar un pico a una línea de un gas que esa fuente no emite.", ()),
     Fundamento("Radio de búsqueda", "máx(1 nm, 3 FWHM); radio fino máx(2 FWHM, 0,3 nm)", "calibracion.py",
                "criterio", "Primero se buscan líneas sin ambigüedad en un radio amplio; con la corrección "
                "aplicada se repite con un radio estrecho.", ()),

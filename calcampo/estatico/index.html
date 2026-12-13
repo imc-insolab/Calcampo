@@ -140,6 +140,9 @@
     <p class="nota" id="lampara-elegida"></p>
     <p class="error oculto" id="error"></p>
     <button id="b-accion"></button>
+    <button class="secundario oculto" id="b-fuente">Agregar otra fuente de luz</button>
+    <button class="secundario oculto" id="b-cancelar-fuente">Cancelar: quedarme con el resultado</button>
+    <p class="nota oculto" id="nota-fuente">Puede medir otra lámpara (por ejemplo Xe además de Hg-Ar) para tener líneas en más partes del rango del equipo: sus líneas se suman a esta misma lectura y se hace un único ajuste.</p>
     <p class="nota" id="grupos"></p>
     <details id="adq" style="margin-top:10px">
       <summary>Parámetros de adquisición: <span id="adq-resumen"></span></summary>
@@ -389,7 +392,14 @@ function pintar(e) {
   $("titulo-medir").textContent = e.tipo === "verificacion" ? "Medición de verificación" : "Medición inicial";
   $("mensaje").textContent = e.mensaje;
   const nombreLampara = (e.lamparas.find(l => l.clave === e.lampara) || {}).nombre;
-  $("lampara-elegida").textContent = nombreLampara ? `Lámpara de calibración: ${nombreLampara}` : "";
+  const medidas = (e.fuentes || []).join(" + ");
+  $("lampara-elegida").textContent = e.agregando ? `Fuentes ya medidas en esta lectura: ${medidas}`
+    : (e.fuentes || []).length > 1 ? `Fuentes de luz: ${medidas}`
+    : nombreLampara ? `Lámpara de calibración: ${nombreLampara}` : "";
+  const puedeAgregar = e.etapa === "resultado" && (e.fuentes || []).length > 0;
+  $("b-fuente").classList.toggle("oculto", !puedeAgregar);
+  $("nota-fuente").classList.toggle("oculto", !puedeAgregar);
+  $("b-cancelar-fuente").classList.toggle("oculto", !(e.agregando && e.etapa === "listo_lampara"));
   $("error").textContent = e.error || "";
   $("error").classList.toggle("oculto", !e.error);
   // Sin equipo, la sección de medición está oculta: el error (p. ej. «no se encontró ningún
@@ -510,7 +520,7 @@ function pintarResultado(id, r, tipo, coefCambiados) {
     <div class="tabla"><table>
       <tr><th>Línea (nm)</th><th>Medida</th><th>Desviación</th><th>U (k=2)</th><th>Pasa</th><th>Conformidad</th>${tipo === "inicial" ? "<th>Con coef. nuevos</th>" : ""}<th>Grupo</th><th>Integración</th><th></th></tr>
       ${r.lineas.map(l => `<tr>
-        <td>${l.elemento} ${fmt(l.referencia_nm, 4)}</td><td>${fmt(l.medida_nm, 4)}</td><td>${fmtS(l.desviacion_nm, 4)}</td>
+        <td>${l.elemento} ${fmt(l.referencia_nm, 4)}${l.fuente ? ` <small style="color:var(--suave)">(${esc(l.fuente)})</small>` : ""}</td><td>${fmt(l.medida_nm, 4)}</td><td>${fmtS(l.desviacion_nm, 4)}</td>
         <td>${l.incertidumbre_nm == null ? "—" : "± " + fmt(l.incertidumbre_nm, 4)}</td>
         <td>${l.pasa == null ? "—" : l.pasa ? '<span class="si">sí</span>' : '<span class="no">NO</span>'}</td>
         <td>${CONFORMIDAD[l.conformidad] || "—"}</td>
@@ -751,15 +761,24 @@ $("dlg-ver").onclick = async () => {
 const NOMBRES_CORR = { correccion_oscuro_electrico: "oscuro eléctrico", correccion_no_linealidad: "no linealidad", boxcar: "boxcar", repeticiones: "repeticiones" };
 function preguntarCorrecciones(e) {
   // La lámpara: sin elegir en la primera lectura (el usuario debe indicarla); luego, la ya elegida.
-  const elegida = e.lampara || e.lampara_inicial || "";
+  const elegida = e.agregando ? "" : e.lampara || (e.lampara_inicial || "").split(" + ")[0];
+  const yaMedidas = e.agregando ? (e.fuentes || []) : [];
+  // Cobertura aproximada (por longitud de onda) de la nueva fuente sumada a las ya medidas.
+  const juntas = clave => {
+    const rango = e.equipo && e.equipo.rango_nm, tramos = [...yaMedidas, clave].map(k => cob[k]).filter(c => c && c.lineas);
+    if (!yaMedidas.length || yaMedidas.includes(clave) || !rango || !tramos.length) return null;
+    const a = Math.min(...tramos.map(c => c.nm[0])), z = Math.max(...tramos.map(c => c.nm[1]));
+    return Math.max((z - a) / (rango[1] - rango[0]), ...tramos.map(c => c.fraccion));
+  };
   const cob = {}; for (const c of (e.equipo && e.equipo.lamparas_cobertura) || []) cob[c.clave] = c;
   $("k-lamparas").innerHTML = e.lamparas.map(l => {
     const c = cob[l.clave];
     const det = !c ? "" : c.lineas === 0 ? "sin líneas en el rango de este equipo"
       : `${c.lineas} líneas · ${fmt(c.nm[0], 0)}–${fmt(c.nm[1], 0)} nm · cubre ${pct(c.fraccion)} del detector`
-        + (c.orden_maximo != null && c.orden_maximo < 3 ? ` · corrección hasta orden ${c.orden_maximo}` : "");
+        + (c.orden_maximo != null && c.orden_maximo < 3 ? ` · corrección hasta orden ${c.orden_maximo}` : "")
+        + (juntas(l.clave) != null ? ` · <b>junto con ${esc(yaMedidas.join(" + "))}: ≈ ${pct(juntas(l.clave))} del detector</b>` : "");
     return `<label class="check" style="align-items:flex-start"><input type="radio" name="k-lampara" value="${esc(l.clave)}"${l.clave === elegida ? " checked" : ""}>
-      <span>${esc(l.nombre)}${c && c.recomendada ? ' <b style="color:var(--ok)">· la que mejor cubre este equipo</b>' : ""}${det ? `<br><small style="color:var(--suave)">${det}</small>` : ""}</span></label>`;
+      <span>${esc(l.nombre)}${yaMedidas.includes(l.clave) ? ' <b style="color:var(--suave)">· ya medida (se reemplaza)</b>' : ""}${c && c.recomendada ? ' <b style="color:var(--ok)">· la que mejor cubre este equipo</b>' : ""}${det ? `<br><small style="color:var(--suave)">${det}</small>` : ""}</span></label>`;
   }).join("") + (Object.keys(cob).length ? `<p class="nota" style="margin-top:0">Estimado con el rango y la resolución del equipo; una línea débil o saturada puede quedar fuera.</p>` : "");
   document.querySelectorAll('input[name="k-lampara"]').forEach(r => r.addEventListener("change", revisarLampara));
   revisarLampara();
@@ -780,7 +799,7 @@ function lamparaElegida() {
 function revisarLampara() {
   const l = lamparaElegida(), inicial = estado && estado.lampara_inicial, aviso = $("k-aviso-lampara");
   $("k-medir").disabled = !l;
-  const distinta = l && inicial && l !== inicial && estado.tipo === "verificacion";
+  const distinta = l && inicial && !estado.agregando && !inicial.split(" + ").includes(l) && estado.tipo === "verificacion";
   const cob = (estado && estado.equipo && estado.equipo.lamparas_cobertura) || [];
   const c = cob.find(x => x.clave === l), mejor = cob.find(x => x.recomendada);
   const poca = c && mejor && mejor.clave !== l && (c.lineas === 0 || (c.fraccion < 0.5 && mejor.fraccion - c.fraccion >= 0.15));
@@ -847,6 +866,8 @@ $("k-medir").onclick = async () => {
   vigilar();
 };
 
+$("b-fuente").onclick = () => accion("/api/agregar_fuente");
+$("b-cancelar-fuente").onclick = () => accion("/api/cancelar_fuente");
 $("b-reporte").onclick = () => { if (estado) pedirReporte(estado, estado.resultados.inicial, estado.resultados.verificacion); };
 actualizar().then(vivo);
 </script>
