@@ -42,6 +42,10 @@ AJUSTES_FIJOS = {
 }
 
 
+# Veces que se acorta a la mitad el tiempo de un grupo cuyos picos saturan al medir la lámpara.
+REINTENTOS_SATURACION = 8
+
+
 @dataclass
 class ConfigMedicion:
     modo: str = AUTOMATICO
@@ -331,14 +335,24 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
         if cfg.modo == MANUAL:  # el usuario fijó los parámetros: no se cambian
             g.lampara, g.oscuro = _medir(equipo, g.tiempo_us, g.promedios), None
             continue
-        for _ in range(4):
+        for intento in range(REINTENTOS_SATURACION + 1):
             y = _medir(equipo, g.tiempo_us, g.promedios)
             cimas = [y[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos]
-            if max(cimas) < 0.98 * sat or g.tiempo_us <= equipo.info.tiempo_min_us:
-                break
-            # La lámpara puede haber subido (calentamiento): se acorta y se repite.
-            g.tiempo_us = _redondear_tiempo(g.tiempo_us * 0.6, equipo, tope)
+            if (max(cimas) < 0.98 * sat or g.tiempo_us <= equipo.info.tiempo_min_us
+                    or intento == REINTENTOS_SATURACION):
+                break  # el tiempo del grupo es siempre el de la lectura que se guarda
+            # La lámpara puede haber subido desde la exploración (calentamiento: las líneas de Hg
+            # crecen mucho los primeros minutos): se acorta a la mitad y se repite.
+            g.tiempo_us = _redondear_tiempo(g.tiempo_us * 0.5, equipo, tope)
             g.reintentos += 1
+        saturados = [p for p, c in zip(g.pixeles_picos, cimas) if c >= 0.98 * sat]
+        if saturados:
+            lam = equipo.info.longitudes_onda
+            donde = ", ".join(f"{float(np.interp(p, np.arange(len(lam)), lam)):.1f} nm" for p in saturados)
+            plan.avisos.append(
+                f"El grupo medido con {g.tiempo_us / 1000:g} ms quedó saturado en {donde} después de "
+                f"{g.reintentos} reintentos: la lámpara sigue subiendo (espere a que se caliente) o llega "
+                "demasiada luz. Esos picos se estiman desde sus flancos o se descartan; repita la medición.")
         g.lampara = y
         g.oscuro = None  # cualquier oscuro anterior ya no corresponde
 
@@ -372,6 +386,8 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
             cercanos = [p for p in encontrados if abs(p.pixel - objetivo) <= 3]
             if cercanos:
                 elegido = min(cercanos, key=lambda p: abs(p.pixel - objetivo))
+                if float(elegido.pixel) in tomados:
+                    continue  # dos picos previstos muy juntos resultaron ser el mismo en este grupo
                 picos.append(elegido)
                 tomados.append(float(elegido.pixel))
         pixeles_por_grupo.append(tomados)
@@ -399,7 +415,8 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
                 {"tiempo_us": g.tiempo_us, "promedios": g.promedios, "picos": len(g.pixeles_picos),
                  "reintentos": g.reintentos,
                  "maximo_lampara": _cima_grupo(g), "saturacion": float(info.saturacion),
-                 "pixeles": pixeles}
+                 "pixeles": pixeles,
+                 "cimas": [float(g.lampara[max(int(round(p)) - 3, 0): int(round(p)) + 4].max()) for p in pixeles]}
                 for g, pixeles in zip(plan.grupos, pixeles_por_grupo)
             ],
         },
@@ -407,13 +424,25 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
     return Medicion(espectro, picos, plan.grupos, avisos, hallazgos)
 
 
-def parametros_por_linea(lineas: list[dict], grupos: list[dict]) -> None:
-    """Agrega a cada línea el tiempo de integración, los promedios y el grupo con que se midió su pico."""
-    for l in lineas:
-        for i, g in enumerate(grupos, 1):
-            if any(abs(l["pixel"] - p) < 1e-6 for p in g.get("pixeles", [])):
-                l["grupo"], l["tiempo_ms"], l["promedios"] = i, g["tiempo_us"] / 1000, g["promedios"]
-                break
+def grupos_usados(lineas: list[dict], grupos: list[dict]) -> list[dict]:
+    """Deja solo los grupos con picos usados en la calibración (los de la tabla de líneas).
+
+    Los grupos se renumeran en orden y cada línea recibe su grupo, tiempo de integración y
+    promedios. En cada grupo, `picos` y `maximo_lampara` cuentan solo esas líneas; los picos
+    medidos que no coinciden con una línea de referencia no se muestran."""
+    usados = []
+    for g in grupos:
+        pixeles = g.get("pixeles", [])
+        suyas = [l for l in lineas if "grupo" not in l and any(abs(l["pixel"] - p) < 1e-6 for p in pixeles)]
+        if not suyas:
+            continue
+        n = len(usados) + 1
+        for l in suyas:
+            l["grupo"], l["tiempo_ms"], l["promedios"] = n, g["tiempo_us"] / 1000, g["promedios"]
+        cimas = [c for p, c in zip(pixeles, g.get("cimas", []))
+                 if any(abs(l["pixel"] - p) < 1e-6 for l in suyas)]
+        usados.append(dict(g, picos=len(suyas), maximo_lampara=max(cimas) if cimas else g["maximo_lampara"]))
+    return usados
 
 
 def analizar_medicion(medicion: Medicion, config=None):

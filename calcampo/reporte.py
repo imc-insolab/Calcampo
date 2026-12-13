@@ -156,7 +156,7 @@ def _tabla_adquisicion(r: dict) -> str:
             f"<td>{g.get('reintentos', 0)}</td></tr>"
             for i, g in enumerate(grupos, 1))
         partes.append('<table class="datos" style="margin-top:6px"><tr><th>Grupo</th><th>Tiempo de integración (ms)</th>'
-                      "<th>Promedios</th><th>Picos</th><th>Cima de sus picos (% saturación)</th><th>Reintentos</th></tr>"
+                      "<th>Promedios</th><th>Picos usados</th><th>Cima de esos picos (% saturación)</th><th>Reintentos</th></tr>"
                       + filas + "</table>")
         extra = []
         if adq and adq.get("exploracion_ms") is not None:
