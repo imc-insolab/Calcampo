@@ -132,18 +132,21 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
     # --- Adquisición ---
     Fundamento("Umbral de saturación", "98 % de la escala del equipo", "medicion.py", "criterio",
                "Ocean pide que ningún píxel sature; el 2 % deja margen al tope del conversor.", ("OCEAN_ADQ",)),
-    Fundamento("Nivel de la cima del pico", "objetivo 85 % (máx. 90 %, mín. 30 %); editable", "medicion.py",
-               "fabricante", "Ocean recomienda llevar la señal al 80–90 % de la escala sin saturar. Los límites "
-               "de 90 % (riesgo de saturar) y 30 % (pico débil) son criterio propio.", ("OCEAN_ADQ",)),
+    Fundamento("Nivel de la cima del pico", "cada pico entre 80 % y 90 % (objetivo 85 %); editable", "medicion.py",
+               "fabricante", "Ocean recomienda llevar la señal al 80–90 % de la escala sin saturar. Un pico fuera "
+               "de ese rango se mide de nuevo con el tiempo corregido a partir de su propia lectura. Excepciones: "
+               "falta de señal con el tiempo máximo, o saturación con el tiempo mínimo.", ("OCEAN_ADQ",)),
     Fundamento("Promedios", "N = (SNR objetivo / SNR de una lectura)²; SNR objetivo 300", "medicion.py",
                "matematica", "El ruido no correlacionado del promedio de N lecturas baja como 1/√N. El objetivo "
                "300 es criterio propio.", ("GUM",)),
     Fundamento("Oscuro", "medido con el mismo tiempo y promedios que cada grupo", "medicion.py", "fabricante",
                "Práctica de Ocean: el espectro de oscuro se resta con los mismos parámetros de adquisición.",
                ("OCEAN_ADQ",)),
-    Fundamento("Agrupación y exploración", "grupos con tiempos dentro de × 1,5; exploración larga × 30; "
-               "8 reintentos si satura", "medicion.py", "criterio",
-               "Reglas prácticas para medir cada pico cerca de su nivel objetivo en un tiempo razonable.", ()),
+    Fundamento("Agrupación y exploración", "grupos con tiempos dentro de × 1,1 (tiempo en su media geométrica); "
+               "exploración larga × 30; hasta 8 correcciones por pico; si satura, tiempo × 0,8 y luego × 0,5",
+               "medicion.py", "criterio",
+               "Con × 1,1 y la media geométrica, todos los picos del grupo quedan en ≈ 81–89 % (85 % · 1,1^±½). "
+               "Si un pico satura no se sabe cuánto sobra: primero un paso pequeño, luego uno grande.", ()),
 
     # --- Lámpara ---
     Fundamento("Espera antes de medir", "unos 5 minutos", "sesion.py, diagnostico.py", "criterio",
@@ -171,6 +174,11 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
                "dentro de 5 nm con ≥ 10 % de la intensidad", "calibracion.py, lineas.py", "criterio",
                "Dos gaussianas iguales separadas menos de 2σ ≈ 0,85 FWHM forman un solo pico (resultado exacto); "
                "más allá todavía desplazan el centro, de ahí el margen.", ()),
+    Fundamento("Varias fuentes de luz", "cada fuente con su oscuro; sus picos se emparejan solo con las líneas "
+               "de su lámpara; un único ajuste con todas; una línea repetida se toma de la medición más precisa",
+               "calibracion.py (analizar), medicion.py (analizar_fuentes)", "criterio",
+               "Amplía el tramo con líneas (menos extrapolación). Separar el emparejamiento por lámpara evita "
+               "asignar un pico a una línea de un gas que esa fuente no emite.", ()),
     Fundamento("Radio de búsqueda", "máx(1 nm, 3 FWHM); radio fino máx(2 FWHM, 0,3 nm)", "calibracion.py",
                "criterio", "Primero se buscan líneas sin ambigüedad en un radio amplio; con la corrección "
                "aplicada se repite con un radio estrecho.", ()),

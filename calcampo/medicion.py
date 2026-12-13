@@ -42,7 +42,7 @@ AJUSTES_FIJOS = {
 }
 
 
-# Veces que se acorta a la mitad el tiempo de un grupo cuyos picos saturan al medir la lámpara.
+# Lecturas de corrección como máximo por pico para dejarlo entre 80 y 90 % de la escala (o sin saturar).
 REINTENTOS_SATURACION = 8
 
 
@@ -57,13 +57,16 @@ class ConfigMedicion:
     # Ocean recomienda llevar la señal al 80–90 % de la escala (ver fundamentos.py).
     nivel_objetivo: float = 0.85  # fracción de la escala útil para la cima del pico
     nivel_maximo: float = 0.90  # por encima de esto se considera riesgo de saturar
+    nivel_aceptado_min: float = 0.80  # cada pico se mide hasta quedar entre esto y nivel_maximo
     nivel_minimo: float = 0.30  # por debajo, el pico se considera débil
     snr_objetivo: float = 300.0  # SNR que se busca con los promedios
     promedios_max: int = 100
     tiempo_max_grupo_s: float = 10.0  # tiempo total de adquisición por grupo
     tiempo_max_us: int = 10_000_000  # tope propio, además del del equipo
     tiempo_exploracion_us: int = 100_000
-    factor_agrupacion: float = 1.5  # picos con tiempos dentro de este factor se miden juntos
+    # Picos con tiempos dentro de este factor se miden juntos; con 1,1 y el tiempo en la media
+    # geométrica del grupo, todos quedan cerca del nivel objetivo (85 % · 1,1^±½ ≈ 81–89 %).
+    factor_agrupacion: float = 1.1
     factor_exploracion_larga: float = 30.0  # segunda exploración, más larga, para hallar picos débiles
     snr_minimo: float = 10.0
     # Lecturas repetidas de cada grupo: el centro de cada pico se mide en cada una y su dispersión da
@@ -76,6 +79,7 @@ LIMITES = {
     "tiempo_manual_ms": (0.001, 60_000, "Tiempo de integración (modo manual)", "ms"),
     "promedios_manual": (1, 1000, "Promedios (modo manual)", ""),
     "nivel_objetivo": (0.2, 0.95, "Nivel objetivo de la cima del pico", "fracción de la escala"),
+    "nivel_aceptado_min": (0.1, 0.95, "Nivel mínimo aceptado de la cima", "fracción de la escala"),
     "snr_objetivo": (10, 5000, "Relación señal/ruido buscada", ""),
     "promedios_max": (1, 1000, "Promedios máximos", ""),
     "tiempo_max_grupo_s": (0.1, 120, "Tiempo máximo de adquisición por grupo", "s"),
@@ -140,6 +144,8 @@ def config_desde_dict(datos: dict, base: ConfigMedicion, info=None) -> ConfigMed
         nueva.tiempo_max_us = int(min(nueva.tiempo_max_us, info.tiempo_max_us))
     if nueva.nivel_objetivo >= nueva.nivel_maximo:
         raise ValueError(f"El nivel objetivo debe ser menor que {nueva.nivel_maximo:.0%} de la escala")
+    if nueva.nivel_aceptado_min >= nueva.nivel_objetivo:
+        raise ValueError(f"El nivel mínimo aceptado debe ser menor que el objetivo ({nueva.nivel_objetivo:.0%})")
     return nueva
 
 
@@ -328,19 +334,75 @@ def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicio
         else:
             grupos.append(Grupo(t, n, [pixel]))
     for g in grupos:
+        g.tiempo_us = _tiempo_del_grupo(g.tiempo_us, tiempos_ideales(g, necesidades), cfg, equipo, tope)
         g.promedios = int(min(g.promedios, max(int(cfg.tiempo_max_grupo_s * 1e6 / g.tiempo_us), 1)))
     return PlanMedicion(t0, y0, grupos, avisos, hallazgos)
+
+
+def tiempos_ideales(g: Grupo, necesidades) -> list[float]:
+    return [t for p, t, _ in necesidades if p in g.pixeles_picos]
+
+
+def _tiempo_del_grupo(t_min: float, tiempos, cfg: ConfigMedicion, equipo: Equipo, tope: int) -> int:
+    """Media geométrica de los tiempos ideales del grupo, sin que el más brillante pase de nivel_maximo."""
+    t_max = max(tiempos) if tiempos else t_min
+    t = min(math.sqrt(t_min * t_max), t_min * cfg.nivel_maximo / cfg.nivel_objetivo)
+    return _redondear_tiempo(max(t, t_min), equipo, tope)
+
+
+def _ventana(y: np.ndarray, p: float) -> np.ndarray:
+    i = int(round(p))
+    return y[max(i - 3, 0): i + 4]
+
+
+def _tiempo_corregido(puntos, offset: float, cfg: ConfigMedicion, sat: float) -> float | None:
+    """Tiempo para llevar un pico al nivel objetivo, según sus lecturas anteriores.
+
+    La cima crece linealmente con el tiempo: con dos lecturas sin saturar se usa la recta que pasa por
+    ellas; con una, la recta desde el oscuro electrónico. Si solo hay lecturas saturadas, el tiempo se
+    reduce ×0,8 y luego ×0,5. El resultado se mantiene siempre entre el mayor tiempo que quedó bajo
+    y el menor que quedó alto o saturado (búsqueda acotada), así no oscila."""
+    objetivo = cfg.nivel_objetivo * sat
+    validos = [(t, c) for t, c, s in puntos if not s]
+    bajos = [t for t, c, s in puntos if not s and c < cfg.nivel_aceptado_min * sat]
+    altos = [t for t, c, s in puntos if s or c > cfg.nivel_maximo * sat]
+    t_lo, t_hi = (max(bajos) if bajos else None), (min(altos) if altos else None)
+    t = None
+    if len(validos) >= 2 and validos[-1][0] != validos[-2][0]:
+        (t1, c1), (t2, c2) = validos[-2], validos[-1]
+        pendiente = (c2 - c1) / (t2 - t1)
+        if pendiente > 0:
+            t = t2 + (objetivo - c2) / pendiente
+    if t is None and validos:
+        t2, c2 = validos[-1]
+        t = t2 * (objetivo - offset) / max(c2 - offset, 1e-9)
+    if t is None:
+        t = t_hi * (0.8 if len(altos) == 1 else 0.5)
+    if t_lo is not None and t_hi is not None:
+        if t_hi <= t_lo * 1.0001:
+            return None
+        if not t_lo < t < t_hi:
+            t = math.sqrt(t_lo * t_hi)
+    elif t_lo is not None and t <= t_lo:
+        t = t_lo * 1.25
+    elif t_hi is not None and t >= t_hi:
+        t = t_hi * 0.8
+    return t if t > 0 else None
 
 
 def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> None:
     """Mide cada grupo con la lámpara encendida.
 
-    Si solo algunos picos del grupo saturan, esos pasan a un grupo nuevo con la mitad del tiempo y
-    los demás se quedan con su tiempo (así un pico brillante no deja débiles a los otros). Si saturan
-    todos, se acorta el tiempo del grupo a la mitad y se repite."""
+    En modo automático cada pico debe quedar entre `nivel_aceptado_min` y `nivel_maximo` de la escala
+    (80–90 %, lo que recomienda Ocean). Los que quedan fuera pasan a un grupo nuevo con el tiempo
+    corregido a partir de sus lecturas (ver `_tiempo_corregido`); los demás conservan su tiempo.
+    No se corrige un pico débil que ya está
+    en el tiempo máximo (falta de señal) ni uno que satura con el tiempo mínimo."""
     cfg = cfg or ConfigMedicion()
     sat = equipo.info.saturacion
     tope = min(cfg.tiempo_max_us, equipo.info.tiempo_max_us)
+    historial: dict[float, list] = {}  # por pico: (tiempo, cima, saturado) de cada lectura
+    deseado: dict[float, float] = {}  # por pico: último tiempo corregido
     i = 0
     while i < len(plan.grupos):
         g = plan.grupos[i]
@@ -349,22 +411,60 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
             _repetir(equipo, g, _medir(equipo, g.tiempo_us, g.promedios), cfg.repeticiones)
             g.oscuro = None
             continue
-        while True:
-            y = _medir(equipo, g.tiempo_us, g.promedios)
-            cimas = [y[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos]
-            saturados = [p for p, c in zip(g.pixeles_picos, cimas) if c >= 0.98 * sat]
-            if (not saturados or g.tiempo_us <= equipo.info.tiempo_min_us
-                    or g.reintentos >= REINTENTOS_SATURACION):
-                break  # el tiempo del grupo es siempre el de la lectura que se guarda
-            # La lámpara puede haber subido desde la exploración (calentamiento: las líneas de Hg
-            # crecen mucho los primeros minutos) o un pico se estimó mal.
-            t_nuevo = _redondear_tiempo(g.tiempo_us * 0.5, equipo, tope)
-            if len(saturados) < len(g.pixeles_picos):
-                g.pixeles_picos = [p for p in g.pixeles_picos if p not in saturados]
-                plan.grupos.append(Grupo(t_nuevo, g.promedios, saturados, reintentos=g.reintentos + 1))
-                continue  # se vuelve a medir este grupo sin los picos que se fueron
-            g.tiempo_us = t_nuevo
-            g.reintentos += 1
+        y = _medir(equipo, g.tiempo_us, g.promedios)
+        offset = float(np.percentile(y, 1))  # parte que no crece con el tiempo (oscuro electrónico)
+        aceptados, saturados, corregir = [], [], []  # corregir: (pixel, tiempo nuevo)
+        for p in g.pixeles_picos:
+            cima = float(_ventana(y, p).max())
+            nivel = cima / sat
+            puntos = historial.setdefault(p, [])
+            puntos.append((g.tiempo_us, cima, nivel >= 0.98))
+            en_rango = cfg.nivel_aceptado_min <= nivel <= cfg.nivel_maximo
+            if en_rango or len(puntos) > REINTENTOS_SATURACION:
+                aceptados.append(p)
+            elif nivel >= 0.98 and g.tiempo_us <= equipo.info.tiempo_min_us:
+                aceptados.append(p)  # satura incluso con el tiempo mínimo: se estima desde los flancos
+            elif nivel < cfg.nivel_aceptado_min and g.tiempo_us >= tope:
+                aceptados.append(p)  # falta de señal: ya está en el tiempo máximo
+            else:
+                t_nuevo = _tiempo_corregido(puntos, offset, cfg, sat)
+                if t_nuevo is None or _redondear_tiempo(t_nuevo, equipo, tope) == g.tiempo_us:
+                    aceptados.append(p)  # el incremento del equipo no permite acercarse más
+                else:
+                    corregir.append((p, t_nuevo))
+                    deseado[p] = t_nuevo
+            if p in aceptados and nivel >= 0.98:
+                saturados.append(p)
+        if corregir:
+            # Los picos a corregir se agrupan por su tiempo nuevo y se miden aparte.
+            nuevos: list[Grupo] = []
+            for p, t in sorted(corregir, key=lambda x: x[1]):
+                if nuevos and t <= nuevos[-1].tiempo_us * cfg.factor_agrupacion:
+                    nuevos[-1].pixeles_picos.append(p)
+                else:
+                    nuevos.append(Grupo(_redondear_tiempo(t, equipo, tope), g.promedios, [p],
+                                        reintentos=g.reintentos + 1))
+            for n in nuevos:
+                n.promedios = int(min(n.promedios, max(int(cfg.tiempo_max_grupo_s * 1e6 / n.tiempo_us), 1)))
+            plan.grupos.extend(nuevos)
+            # Las correcciones aún sin medir se juntan si sus tiempos caben en el factor (menos lecturas).
+            pendientes = sorted((x for x in plan.grupos[i:] if x.reintentos > 0), key=lambda x: x.tiempo_us)
+            juntos: list[Grupo] = []
+            for x in pendientes:
+                if juntos and x.tiempo_us <= juntos[-1].tiempo_us * cfg.factor_agrupacion:
+                    juntos[-1].pixeles_picos += x.pixeles_picos
+                    juntos[-1].promedios = max(juntos[-1].promedios, x.promedios)
+                    juntos[-1].reintentos = max(juntos[-1].reintentos, x.reintentos)
+                else:
+                    juntos.append(x)
+            for x in juntos:
+                tiempos = [deseado.get(p, x.tiempo_us) for p in x.pixeles_picos]
+                x.tiempo_us = _tiempo_del_grupo(min(tiempos), tiempos, cfg, equipo, tope)
+            plan.grupos[i:] = [x for x in plan.grupos[i:] if x.reintentos == 0] + juntos
+        g.pixeles_picos = aceptados
+        if not aceptados:
+            g.lampara = None
+            continue
         if saturados:
             lam = equipo.info.longitudes_onda
             donde = ", ".join(f"{float(np.interp(p, np.arange(len(lam)), lam)):.1f} nm" for p in saturados)
@@ -374,6 +474,7 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
                 "demasiada luz. Esos picos se estiman desde sus flancos o se descartan; repita la medición.")
         _repetir(equipo, g, y, cfg.repeticiones)
         g.oscuro = None  # cualquier oscuro anterior ya no corresponde
+    plan.grupos = [g for g in plan.grupos if g.pixeles_picos]
     plan.grupos.sort(key=lambda g: g.tiempo_us)
 
 
@@ -481,7 +582,8 @@ def grupos_usados(lineas: list[dict], grupos: list[dict]) -> list[dict]:
     usados = []
     for g in grupos:
         pixeles = g.get("pixeles", [])
-        suyas = [l for l in lineas if "grupo" not in l and any(abs(l["pixel"] - p) < 1e-6 for p in pixeles)]
+        suyas = [l for l in lineas if "grupo" not in l and l.get("fuente") in (None, g.get("fuente"))
+                 and any(abs(l["pixel"] - p) < 1e-6 for p in pixeles)]
         if not suyas:
             continue
         n = len(usados) + 1
@@ -503,5 +605,33 @@ def analizar_medicion(medicion: Medicion, config=None):
     hallazgos = list(medicion.hallazgos)
     hallazgos += diagnostico.revisar_fuente(resultado, medicion.picos, medicion.espectro.coeficientes,
                                             (float(lam.min()), float(lam.max())))
+    hallazgos += diagnostico.revisar_resultado(resultado)
+    return diagnostico.aplicar(resultado, hallazgos)
+
+
+def analizar_fuentes(fuentes: list[tuple[str, Medicion]], config=None):
+    """Análisis con varias fuentes de luz medidas con el mismo equipo (cada una con su oscuro).
+
+    Los picos de cada fuente se emparejan solo con las líneas de su lámpara y todas las líneas
+    entran en un único ajuste. El diagnóstico de fuente se hace para cada lámpara por separado."""
+    from types import SimpleNamespace
+
+    from .calibracion import analizar
+    from .lineas import cargar_lineas
+
+    if len(fuentes) == 1:
+        return analizar_medicion(fuentes[0][1], config)
+    referencia = fuentes[0][1]
+    resultado = analizar(referencia.espectro, config, fuentes=[(l, m.picos) for l, m in fuentes])
+    lam = referencia.espectro.longitudes_onda
+    avisos, hallazgos = [], []
+    for lampara, m in fuentes:
+        avisos += [f"[{lampara}] {a}" for a in m.avisos]
+        hallazgos += list(m.hallazgos)
+        una = SimpleNamespace(lampara=lampara, lineas_referencia=cargar_lineas(lampara),
+                              coeficientes_recomendados=resultado.coeficientes_recomendados,
+                              resolucion_medida_nm=resultado.resolucion_medida_nm)
+        hallazgos += diagnostico.revisar_fuente(una, m.picos, m.espectro.coeficientes, (float(lam.min()), float(lam.max())))
+    resultado.avisos[:0] = list(dict.fromkeys(avisos))
     hallazgos += diagnostico.revisar_resultado(resultado)
     return diagnostico.aplicar(resultado, hallazgos)

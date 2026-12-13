@@ -209,7 +209,7 @@ def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
     for l in r["lineas"]:
         pasa = "—" if l["pasa"] is None else ('<b class="ok">Sí</b>' if l["pasa"] else '<b class="mal">No</b>')
         filas.append(
-            f"<tr><td>{e(l['elemento'])}</td><td>{n(l['referencia_nm'], 4)}</td><td>{n(l['medida_nm'], 4)}</td>"
+            f"<tr><td>{e(l['elemento'])}{' (' + e(l['fuente']) + ')' if l.get('fuente') else ''}</td><td>{n(l['referencia_nm'], 4)}</td><td>{n(l['medida_nm'], 4)}</td>"
             f"<td>{n(l['desviacion_nm'], 4, True)}</td>"
             + (f"<td>± {n(l.get('incertidumbre_nm'), 4)}</td>" if con_u else "")
             + f"<td>{pasa}</td>"
@@ -232,6 +232,7 @@ def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
 # Parámetros editables que se muestran en el reporte: (clave, nombre, formato del valor)
 PARAMETROS_AUTO = [
     ("nivel_objetivo", "Nivel objetivo de la cima del pico", lambda v: f"{v * 100:.0f} % de la escala"),
+    ("nivel_aceptado_min", "Nivel mínimo aceptado de la cima", lambda v: f"{v * 100:.0f} % de la escala"),
     ("snr_objetivo", "Relación señal/ruido buscada", lambda v: f"{v:g}"),
     ("promedios_max", "Promedios máximos", lambda v: f"{v:g}"),
     ("tiempo_max_grupo_s", "Tiempo máximo de adquisición por grupo", lambda v: f"{v:g} s"),
@@ -293,12 +294,14 @@ def _tabla_adquisicion(r: dict) -> str:
         partes.append('<table class="datos"><tr><th>Parámetro</th><th>Usado</th><th>Recomendado</th></tr>'
                       + "".join(filas) + "</table>")
     if grupos:
+        con_fuente = len({g.get("fuente") for g in grupos}) > 1
         filas = "".join(
-            f"<tr><td>{i}</td><td>{g['tiempo_us'] / 1000:g}</td><td>{g['promedios']}</td><td>{g['picos']}</td>"
+            f"<tr><td>{i}</td>{'<td>' + e(g.get('fuente') or '') + '</td>' if con_fuente else ''}<td>{g['tiempo_us'] / 1000:g}</td><td>{g['promedios']}</td><td>{g['picos']}</td>"
             f"<td>{n(100 * g['maximo_lampara'] / g['saturacion'], 0) + ' %' if g.get('saturacion') else '—'}</td>"
             f"<td>{g.get('reintentos', 0)}</td></tr>"
             for i, g in enumerate(grupos, 1))
-        partes.append('<table class="datos" style="margin-top:6px"><tr><th>Grupo</th><th>Tiempo de integración (ms)</th>'
+        partes.append('<table class="datos" style="margin-top:6px"><tr><th>Grupo</th>' + ("<th>Fuente</th>" if con_fuente else "")
+                      + '<th>Tiempo de integración (ms)</th>'
                       "<th>Promedios</th><th>Picos usados</th><th>Cima de esos picos (% saturación)</th><th>Reintentos</th></tr>"
                       + filas + "</table>")
         extra = []
@@ -546,7 +549,7 @@ table.fundamentos{{border-collapse:collapse;width:100%;font-size:9.5px}} .fundam
 <section class="junto"><h2>Equipo y condiciones</h2><table class="equipo">{tabla_eq}</table></section>
 
 <section class="junto"><h2>Método</h2><p class="peq">
-Se midió una lámpara {e(nombre_lampara)} en cuentas crudas, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
+{"Se midieron varias fuentes de luz (" + e(nombre_lampara) + "), cada una con su propio oscuro; los picos de cada fuente se compararon solo con las líneas de su lámpara y todas las líneas entraron en un único ajuste. Mediciones" if "+" in lampara else "Se midió una lámpara " + e(nombre_lampara)} en cuentas crudas, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
 para cada grupo de picos (cerca del nivel objetivo, sin saturar); los valores usados en cada medición están en «Parámetros de adquisición».
 El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó con la longitud de onda en aire de la base NIST Atomic Spectra Database
 (solo líneas de los elementos de esa lámpara; prioridad a las prominentes que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).

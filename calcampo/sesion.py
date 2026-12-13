@@ -28,7 +28,7 @@ from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEqui
 from . import reporte
 from .fabrica import RegistroCorrupto, RegistroFabrica, mas_antiguos_en_reportes
 from . import medicion as med
-from .medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
+from .medicion import ConfigMedicion, analizar_fuentes, combinar, medir_lampara, medir_oscuro, planificar
 
 # Etapas
 SIN_EQUIPO = "sin_equipo"
@@ -81,6 +81,7 @@ def resultado_a_dict(r: Resultado) -> dict:
                 "repeticiones": c.repeticiones,
                 "incertidumbre_nm": _f(c.incertidumbre_nm),
                 "conformidad": c.conformidad,
+                "fuente": c.fuente,
             }
             for c in r.comparaciones
         ],
@@ -122,6 +123,10 @@ class Sesion:
         self.error: str | None = None
         self.plan = None
         self.medicion = None
+        # Fuentes de luz medidas en la lectura en curso: (lámpara, Medicion). Con varias, sus líneas
+        # se combinan en un único ajuste.
+        self.fuentes: list[tuple[str, object]] = []
+        self.agregando = False  # se está midiendo otra fuente para la misma lectura
         self.resultados: dict[str, dict] = {}
         # Todas las lecturas de la sesión, en orden: la primera es el "antes" y la última el "después"
         # (cada cambio de coeficientes seguido de una lectura nueva agrega una).
@@ -206,6 +211,8 @@ class Sesion:
                 for g in self.plan.grupos
             ],
             "lampara": self.lampara,
+            "fuentes": [l for l, _ in self.fuentes],
+            "agregando": self.agregando,
             "lampara_inicial": (self.resultados.get(INICIAL) or {}).get("lampara"),
             "lamparas": [{"clave": k, "nombre": NOMBRES_LAMPARAS[k], "elementos": list(v)} for k, v in LAMPARAS.items()],
             "config": {
@@ -575,6 +582,32 @@ class Sesion:
             self.lampara = normalizar_lampara(lampara)
             self.config.lampara = self.lampara
 
+    def agregar_fuente(self) -> None:
+        """Prepara la medición de otra fuente de luz para la misma lectura (se combinan las líneas)."""
+        with self._candado:
+            if self.etapa != RESULTADO or not self.fuentes:
+                raise RuntimeError("Primero termine la medición de una fuente de luz")
+            self.agregando = True
+            self.lampara = None  # se pregunta cuál es la nueva fuente
+            self.plan = None
+            self.error = None
+            self.etapa = LISTO_LAMPARA
+            self.mensaje = ("Cambie la fuente de luz: conecte la fibra a la otra lámpara, enciéndala y espere unos "
+                            "5 minutos. Al pulsar «Medir lámpara» se pregunta cuál es. Ya medidas: "
+                            + ", ".join(l for l, _ in self.fuentes) + ".")
+
+    def cancelar_fuente(self) -> None:
+        """Vuelve al resultado sin agregar otra fuente."""
+        with self._candado:
+            self._exigir_libre()
+            if not self.agregando:
+                return
+            self.agregando = False
+            self.lampara = self.fuentes[-1][0] if self.fuentes else self.lampara
+            self.plan = None
+            self.etapa = RESULTADO if self.resultados.get(self.tipo) else LISTO_LAMPARA
+            self.mensaje = "Medición terminada. Guarde el reporte con el botón cuando quiera."
+
     def medir_lampara(self, esperar: bool = False):
         if self.lampara is None:
             raise ValueError("Indique qué lámpara de calibración tiene (Hg-Ar, Hg, Ar o Xe) antes de medir.")
@@ -619,6 +652,8 @@ class Sesion:
             self._hilo.join()
 
     def _tarea_lampara(self):
+        if not self.agregando:
+            self.fuentes = []  # lectura nueva: se empieza con esta fuente
         self._config_plan = ConfigMedicion(**med.config_a_dict(self.config_medicion))
         self.config.lampara = self.lampara
         if self.simulado:  # el simulador emite las líneas de la lámpara elegida
@@ -628,6 +663,12 @@ class Sesion:
                                                               c.correccion_no_linealidad, c.boxcar)
         plan = planificar(self.equipo, self._config_plan)
         plan.avisos[:0] = self._correcciones["avisos"]
+        if not plan.grupos and self.agregando:  # no se pierde el resultado de las fuentes ya medidas
+            self.plan = None
+            self.etapa = LISTO_LAMPARA
+            self.error = " ".join([h.mensaje for h in plan.hallazgos] + plan.avisos) or "No se encontraron picos."
+            self.mensaje = "No se pudo medir esta fuente: revise los mensajes, o cancele para quedarse con el resultado anterior."
+            return
         if not plan.grupos:
             self.plan = None
             self.resultados[self.tipo] = {
@@ -653,11 +694,14 @@ class Sesion:
             if self.simulado:
                 self.equipo.lampara_encendida = True
         medicion = combinar(self.equipo, self.plan, self._config_plan)
-        resultado = analizar_medicion(medicion, self.config)
+        # Medir otra vez la misma lámpara la reemplaza; una distinta se suma.
+        self.fuentes = [f for f in self.fuentes if f[0] != self.lampara] + [(self.lampara, medicion)]
+        resultado = analizar_fuentes(self.fuentes, self.config)
         self._registrar_resolucion(resultado)
         datos = resultado_a_dict(resultado)
         datos["fecha"] = datetime.now().isoformat(timespec="seconds")
-        datos["grupos"] = medicion.espectro.metadatos["grupos"]
+        datos["fuentes"] = [l for l, _ in self.fuentes]
+        datos["grupos"] = [dict(g, fuente=l) for l, m in self.fuentes for g in m.espectro.metadatos["grupos"]]
         reco = med.config_a_dict(med.recomendada(self.equipo.info))
         usada = med.config_a_dict(self._config_plan)
         datos["adquisicion"] = dict(config=usada, recomendada=reco, es_recomendada=usada == reco,
@@ -670,10 +714,16 @@ class Sesion:
         datos["grupos"] = med.grupos_usados(datos["lineas"], datos["grupos"])
         datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())
         self.resultados[self.tipo] = datos
-        self.espectros[self.tipo] = self._espectro_para_grafico(medicion)
-        self.lecturas.append({"n": len(self.lecturas) + 1, "tipo": self.tipo, "resultado": datos,
-                              "coeficientes_equipo": [float(c) for c in self.equipo.info.coeficientes[:4]],
-                              "espectro": self.espectros[self.tipo]})
+        self.espectros[self.tipo] = self._espectro_para_grafico([m for _, m in self.fuentes])
+        lectura = {"n": len(self.lecturas) + 1, "tipo": self.tipo, "resultado": datos,
+                   "coeficientes_equipo": [float(c) for c in self.equipo.info.coeficientes[:4]],
+                   "espectro": self.espectros[self.tipo]}
+        if self.agregando and self.lecturas and self.lecturas[-1]["tipo"] == self.tipo:
+            lectura["n"] = self.lecturas[-1]["n"]
+            self.lecturas[-1] = lectura  # la misma lectura, ahora con una fuente más
+        else:
+            self.lecturas.append(lectura)
+        self.agregando = False
         self.medicion = medicion
         if self.numero_reporte is None:
             self.numero_reporte = reporte.numero_nuevo(self.equipo.info.numero_serie)
@@ -681,11 +731,12 @@ class Sesion:
         self.mensaje = "Medición terminada. Guarde el reporte con el botón cuando quiera."
         self.etapa = RESULTADO
 
-    def _espectro_para_grafico(self, medicion) -> dict:
-        """Espectro neto normalizado por grupo, reducido a ~800 puntos."""
-        lam = medicion.espectro.longitudes_onda
+    def _espectro_para_grafico(self, mediciones) -> dict:
+        """Espectro neto normalizado por grupo (de todas las fuentes), reducido a ~800 puntos."""
+        mediciones = mediciones if isinstance(mediciones, list) else [mediciones]
+        lam = mediciones[0].espectro.longitudes_onda
         compuesto = np.zeros(len(lam))
-        for g in medicion.grupos:
+        for g in (g for m in mediciones for g in m.grupos):
             neto = g.neto / max(g.tiempo_us, 1)
             compuesto = np.maximum(compuesto, neto)
         compuesto = compuesto / max(compuesto.max(), 1e-12)
