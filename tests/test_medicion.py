@@ -136,3 +136,29 @@ def test_un_pico_brillante_no_deja_debiles_a_los_demas_del_grupo():
             i = int(round(px))
             assert g.lampara[i - 3: i + 4].max() < 0.98 * sat
     assert [g.tiempo_us for g in plan.grupos] == sorted(g.tiempo_us for g in plan.grupos)
+
+
+def _niveles(plan, sat):
+    return [float(g.lampara[max(int(round(p)) - 3, 0): int(round(p)) + 4].max()) / sat
+            for g in plan.grupos for p in g.pixeles_picos]
+
+
+def test_cada_pico_queda_entre_80_y_90_por_ciento():
+    eq = EquipoSimulado()
+    cfg = ConfigMedicion(repeticiones=1)
+    plan = planificar(eq, cfg)
+    medir_lampara(eq, plan, cfg)
+    niveles = _niveles(plan, eq.info.saturacion)
+    assert niveles and all(0.80 <= n <= 0.90 for n in niveles), niveles
+
+
+def test_lampara_mas_intensa_que_en_la_exploracion_se_corrige_al_80_90():
+    # La lámpara subió un 25 % tras la exploración: picos al ~106 % saturan; un 10 % de más, al ~94 %.
+    for factor in (1.10, 1.25, 0.8):
+        eq = EquipoSimulado()
+        cfg = ConfigMedicion(repeticiones=1)
+        plan = planificar(eq, cfg)
+        eq.factor_intensidad = factor
+        medir_lampara(eq, plan, cfg)
+        niveles = _niveles(plan, eq.info.saturacion)
+        assert all(0.80 <= n <= 0.90 for n in niveles), (factor, niveles)

@@ -153,6 +153,7 @@
       </div>
       <div class="fila" id="a-auto">
         <label>Nivel objetivo de la cima (% de la escala)<input type="number" id="a-nivel_objetivo" step="1" min="20" max="95"></label>
+        <label>Nivel mínimo aceptado (% de la escala)<input type="number" id="a-nivel_aceptado_min" step="1" min="10" max="95"></label>
         <label>Relación señal/ruido buscada<input type="number" id="a-snr_objetivo" step="10" min="10"></label>
         <label>Promedios máximos<input type="number" id="a-promedios_max" step="1" min="1"></label>
         <label>Tiempo máximo por grupo (s)<input type="number" id="a-tiempo_max_grupo_s" step="any" min="0.1"></label>
@@ -455,8 +456,8 @@ function pintarAdquisicion(e) {
   $("a-guardar").disabled = bloqueado; $("a-reco").disabled = bloqueado || a.es_recomendada;
   if (adqEditando) return;
   $("a-modo").value = c.modo;
-  const valores = { ...c, nivel_objetivo: Math.round(c.nivel_objetivo * 100), tiempo_max_ms: c.tiempo_max_us / 1000 };
-  for (const k of ["tiempo_manual_ms", "promedios_manual", "nivel_objetivo", "snr_objetivo", "promedios_max",
+  const valores = { ...c, nivel_objetivo: Math.round(c.nivel_objetivo * 100), nivel_aceptado_min: Math.round(c.nivel_aceptado_min * 100), tiempo_max_ms: c.tiempo_max_us / 1000 };
+  for (const k of ["tiempo_manual_ms", "promedios_manual", "nivel_objetivo", "nivel_aceptado_min", "snr_objetivo", "promedios_max",
                    "tiempo_max_grupo_s", "tiempo_max_ms", "factor_agrupacion", "snr_minimo"]) $("a-" + k).value = valores[k];
   modoVisible();
 }
@@ -478,6 +479,7 @@ $("a-guardar").onclick = () => {
   guardarAdquisicion({ config: {
     modo: v("modo"), tiempo_manual_ms: v("tiempo_manual_ms"), promedios_manual: v("promedios_manual"),
     nivel_objetivo: v("nivel_objetivo") === "" ? "" : parseFloat(v("nivel_objetivo")) / 100,
+    nivel_aceptado_min: v("nivel_aceptado_min") === "" ? "" : parseFloat(v("nivel_aceptado_min")) / 100,
     snr_objetivo: v("snr_objetivo"), promedios_max: v("promedios_max"), tiempo_max_grupo_s: v("tiempo_max_grupo_s"),
     tiempo_max_us: v("tiempo_max_ms") === "" ? "" : parseFloat(v("tiempo_max_ms")) * 1000,
     factor_agrupacion: v("factor_agrupacion"), snr_minimo: v("snr_minimo") } });

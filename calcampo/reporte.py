@@ -232,6 +232,7 @@ def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
 # Parámetros editables que se muestran en el reporte: (clave, nombre, formato del valor)
 PARAMETROS_AUTO = [
     ("nivel_objetivo", "Nivel objetivo de la cima del pico", lambda v: f"{v * 100:.0f} % de la escala"),
+    ("nivel_aceptado_min", "Nivel mínimo aceptado de la cima", lambda v: f"{v * 100:.0f} % de la escala"),
     ("snr_objetivo", "Relación señal/ruido buscada", lambda v: f"{v:g}"),
     ("promedios_max", "Promedios máximos", lambda v: f"{v:g}"),
     ("tiempo_max_grupo_s", "Tiempo máximo de adquisición por grupo", lambda v: f"{v:g} s"),
