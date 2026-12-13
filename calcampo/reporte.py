@@ -16,6 +16,8 @@ from .lineas import LAMPARA_POR_DEFECTO, NOMBRES_LAMPARAS
 
 VEREDICTOS = {
     "calibrado": ("CALIBRADO", "Todas las líneas están dentro de la tolerancia.", "ok"),
+    "calibrado_sin_margen": ("CALIBRADO SIN MARGEN", "Todas las líneas están dentro de la tolerancia, pero en alguna la "
+                             "incertidumbre no permite asegurarlo (regla con banda de guarda).", "mal"),
     "fuera_de_tolerancia": ("FUERA DE TOLERANCIA", "Una o más líneas superan la tolerancia.", "mal"),
     "no_concluyente": ("NO CONCLUYENTE", "La medición no permite concluir; ver observaciones.", "nc"),
 }
@@ -145,14 +147,72 @@ def bloque_rango(r: dict, con_cambio: bool, ancho=700) -> str:
     return '<div class="junto"><h3>Rango calibrado</h3>' + "".join(p) + tabla + "</div>"
 
 
+CONFORMIDAD = {"conforme": '<b class="ok">conforme</b>', "sin_margen": '<b class="mal">sin margen</b>',
+               "no_conforme": '<b class="mal">no conforme</b>'}
+REGLAS = {
+    "banda_guarda": "con banda de guarda: conforme si |desviación| + U ≤ tolerancia (ILAC G8)",
+    "simple": "simple: conforme si |desviación| ≤ tolerancia; la incertidumbre solo se informa",
+}
+
+
+def bloque_error(r: dict, inicial: bool) -> str:
+    """Error del instrumento, incertidumbre expandida, presupuesto y mejora según repeticiones."""
+    inc = r.get("incertidumbre")
+    if not inc:
+        return ""
+    v = inc.get("valido_nm")
+    fuera = " y ".join(f"{z['nm'][0]:.1f}–{z['nm'][1]:.1f} nm" for z in (r.get("rango") or {}).get("zonas_sin_lineas", []))
+    titulo = ("Error del instrumento con los coeficientes que traía" if inicial
+              else "Error del instrumento (verificado con los coeficientes grabados)")
+    partes = ['<div class="junto"><h3>Error e incertidumbre</h3>',
+              f'<div class="declaracion"><small>{e(titulo)}</small><br><b>{n(inc["error_nm"])} nm</b> · '
+              f'incertidumbre expandida <b>U = {n(inc["incertidumbre_nm"])} nm</b> (k = {inc["k"]:g}, ≈ 95 %)<br>'
+              f'Válido entre <b>{(f"{v[0]:.1f} y {v[1]:.1f} nm") if v else "—"}</b> (tramo con líneas).'
+              + (f" Fuera de ese tramo ({e(fuera)}): <b>no determinado</b>." if fuera else "")
+              + "</div>"]
+    if inicial and inc.get("error_previsto_nm") is not None:
+        partes.append(f'<p class="peq">Previsto con los coeficientes recomendados: {n(inc["error_previsto_nm"])} nm '
+                      "(no verificado hasta la lectura con los coeficientes grabados).</p>")
+    partes.append(f'<p class="peq">Regla de decisión: {e(REGLAS.get(r.get("regla_decision"), r.get("regla_decision") or "—"))}.</p>')
+    filas = [("Valor de referencia de la línea (NIST ASD)", inc["u_ref_nm"], "B"),
+             (f"Repetibilidad del centro del pico ({inc['repeticiones']} lecturas)", inc["u_rep_nm"], "A"),
+             ("Polinomio e interpolación entre líneas", inc["u_modelo_nm"], "A"),
+             ("Muestreo del detector", inc["u_res_nm"], "B")]
+    partes.append('<table class="datos"><tr><th>Componente</th><th>u (1σ, nm)</th><th>Tipo</th></tr>'
+                  + "".join(f"<tr><td>{e(a)}</td><td>{n(b, 4)}</td><td>{t}</td></tr>" for a, b, t in filas)
+                  + f'<tr><td><b>Incertidumbre combinada</b> (línea más desfavorable)</td><td><b>{n(inc["u_combinada_nm"], 4)}</b></td><td></td></tr>'
+                  + f'<tr><td><b>Incertidumbre expandida U</b> (k = {inc["k"]:g})</td><td><b>{n(inc["incertidumbre_nm"], 4)}</b></td><td></td></tr></table>')
+    partes.append(f'<p class="peq">Componentes: medianas de las líneas usadas. Polinomio: {e(inc.get("metodo_modelo", ""))}.</p>')
+    tabla = inc.get("tabla_repeticiones") or []
+    if tabla:
+        filas_rep = []
+        for t in tabla:
+            usada = t["repeticiones"] == inc["repeticiones"]
+            tiempo = "—" if t.get("tiempo_s") is None else f"{t['tiempo_s']:.3g} s"
+            filas_rep.append(
+                f'<tr{" class=usada" if usada else ""}><td>{t["repeticiones"]}{" (usadas)" if usada else ""}</td>'
+                f'<td>{n(t["u_rep_nm"], 4)} ({round(t["factor"] * 100)} %)</td>'
+                f'<td>{n(t["incertidumbre_nm"], 4)}</td><td>{tiempo}</td></tr>')
+        partes.append('<table class="datos"><tr><th>Repeticiones</th><th>u repetibilidad (nm)</th>'
+                      '<th>U, k=2 (nm)</th><th>Tiempo de lectura</th></tr>' + "".join(filas_rep) + "</table>"
+                      '<p class="peq">Mejora según el número de repeticiones: la repetibilidad baja como 1/√N; '
+                      "la U deja de mejorar cuando dominan las demás fuentes.</p>")
+    partes.append("</div>")
+    return "".join(partes)
+
+
 def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
     con_tiempo = any(l.get("tiempo_ms") is not None for l in r["lineas"])  # reportes anteriores no lo tienen
+    con_u = any(l.get("incertidumbre_nm") is not None for l in r["lineas"])
     filas = []
     for l in r["lineas"]:
         pasa = "—" if l["pasa"] is None else ('<b class="ok">Sí</b>' if l["pasa"] else '<b class="mal">No</b>')
         filas.append(
             f"<tr><td>{e(l['elemento'])}</td><td>{n(l['referencia_nm'], 4)}</td><td>{n(l['medida_nm'], 4)}</td>"
-            f"<td>{n(l['desviacion_nm'], 4, True)}</td><td>{pasa}</td>"
+            f"<td>{n(l['desviacion_nm'], 4, True)}</td>"
+            + (f"<td>± {n(l.get('incertidumbre_nm'), 4)}</td>" if con_u else "")
+            + f"<td>{pasa}</td>"
+            + (f"<td>{CONFORMIDAD.get(l.get('conformidad'), '—')}</td>" if con_u else "")
             + (f"<td>{n(l['desviacion_nueva_nm'], 4, True)}</td>" if con_nuevos else "")
             + f"<td>{n(l['fwhm_nm'], 2)}</td>"
             + ((f"<td>{l.get('grupo', '—')}</td><td>{l['tiempo_ms']:g}</td><td>{l['promedios']}</td>"
@@ -160,7 +220,8 @@ def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
             + f"<td>{e(ESTADOS.get(l['estado'], ''))}</td></tr>"
         )
     cab = ("<tr><th>Elem.</th><th>λ referencia NIST (nm)</th><th>λ medida (nm)</th><th>Desviación (nm)</th>"
-           "<th>Pasa</th>" + ("<th>Desv. con coef. recomendados</th>" if con_nuevos else "")
+           + ("<th>U, k=2 (nm)</th>" if con_u else "") + "<th>Pasa</th>"
+           + ("<th>Conformidad</th>" if con_u else "") + ("<th>Desv. con coef. recomendados</th>" if con_nuevos else "")
            + "<th>FWHM (nm)</th>"
            + ("<th>Grupo</th><th>Tiempo de integración (ms)</th><th>Promedios</th>" if con_tiempo else "")
            + "<th>Nota</th></tr>")
@@ -182,6 +243,7 @@ PARAMETROS_EQUIPO = [
     ("correccion_oscuro_electrico", "Corrección de oscuro eléctrico del equipo", ACTIVADA),
     ("correccion_no_linealidad", "Corrección de no linealidad del equipo", ACTIVADA),
     ("boxcar", "Boxcar (suavizado del equipo)", lambda v: "0 (sin suavizado)" if not v else f"{v} ({2 * v + 1} píxeles)"),
+    ("repeticiones", "Repeticiones por lectura", lambda v: f"{v:g}"),
 ]
 PARAMETROS_MANUAL = [
     ("tiempo_manual_ms", "Tiempo de integración", lambda v: f"{v:g} ms"),
@@ -268,6 +330,7 @@ def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool
             "</tr></table>"
         )
         partes.append(grafico_svg(espectro, r["lineas"], zonas=(r.get("rango") or {}).get("zonas_sin_lineas", ())))
+        partes.append(bloque_error(r, inicial))
         partes.append(bloque_rango(r, inicial and r.get("coeficientes_recomendados") is not None))
         partes.append(_tabla_lineas(r, inicial and r.get("coeficientes_recomendados") is not None))
     partes.append(_tabla_adquisicion(r))
@@ -336,6 +399,7 @@ def _antes_y_despues(lecturas: list[dict]) -> str:
     for nombre, f in (("Veredicto", lambda r: VEREDICTOS.get(r["veredicto"], (r["veredicto"],))[0]),
                       ("Error RMS (nm)", lambda r: n(r.get("rms_actual_nm"), 4)),
                       ("Desviación máxima (nm)", maxima),
+                      ("Incertidumbre expandida U, k=2 (nm)", lambda r: n((r.get("incertidumbre") or {}).get("incertidumbre_nm"), 4)),
                       ("Líneas dentro de tolerancia", pasan),
                       ("Tolerancia (nm)", lambda r: "± " + n(r.get("tolerancia_nm")))):
         filas.append(f"<tr><td>{nombre}</td>" + "".join(f"<td>{e(f(l['resultado']))}</td>" for l in cols) + "</tr>")
@@ -456,6 +520,7 @@ def generar_html(datos: dict) -> str:
   .veredicto {{ padding: 8px 10px; border-radius: 6px; margin: 6px 0; }}
   .veredicto.ok {{ background: #e4f4ea; color: #1d7a46; }} .veredicto.mal {{ background: #fff3d6; color: #8a5a00; }} .veredicto.nc {{ background: #fbe9e7; color: #b3261e; }}
   .grande {{ font-size: 13pt; }} .ok {{ color: #1d7a46; }} .mal {{ color: #b3261e; }}
+  .declaracion {{ border: 2px solid #0f3d5c; border-radius: 6px; padding: 8px 10px; margin: 6px 0; }} .declaracion b {{ font-size: 12pt; }} tr.usada td {{ font-weight: 700; background: #e3eef6; }}
   .peq {{ font-size: 9.5pt; color: #444; }}
   .graf {{ width: 100%; height: auto; border: 1px solid #cfd6dc; margin: 6px 0; }}
   .firmas {{ display: flex; gap: 30px; margin-top: 36px; }} .firmas div {{ flex: 1; border-top: 1px solid #555; padding-top: 4px; font-size: 9.5pt; }}
@@ -485,7 +550,10 @@ El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó
 (solo líneas de los elementos de esa lámpara; prioridad a las prominentes que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
 Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).
 El orden de la corrección depende del número de líneas y de la fracción del detector que cubren (menos de 50 %: lineal; 50–70 %: cuadrática; 70 % o más: cúbica),
-para no desviar la longitud de onda fuera del tramo con líneas. Solo el tramo calibrado (entre la primera y la última línea usada) está comprobado.</p></section>
+para no desviar la longitud de onda fuera del tramo con líneas. Solo el tramo calibrado (entre la primera y la última línea usada) está comprobado.
+La incertidumbre sigue la GUM (JCGM 100:2008): valor de la línea en NIST ASD (tipo B), repetibilidad del centro del pico en lecturas repetidas (tipo A, desviación estándar / √N),
+polinomio e interpolación entre líneas por validación dejando una fuera (tipo A) y muestreo del detector (0,05 píxel, rectangular, tipo B); U = 2·u (≈ 95 %).
+El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Conformidad: ILAC G8.</p></section>
 
 {_nota_seleccion(datos, lecturas)}
 {_antes_y_despues(lecturas)}

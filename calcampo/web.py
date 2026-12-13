@@ -132,7 +132,7 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                     if datos.get("carpeta_reportes") is not None:
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])
                     sesion.configurar(datos.get("factor_tolerancia"), datos.get("resolucion_esperada_nm"),
-                                      datos.get("condiciones"))
+                                      datos.get("condiciones"), datos.get("regla_decision"))
                 elif ruta == "/api/guardar_reporte":
                     if datos.get("carpeta_reportes") is not None:
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])

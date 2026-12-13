@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .calibracion import Configuracion, Resultado, cobertura_lamparas
+from .calibracion import REGLAS_DECISION, Configuracion, Resultado, cobertura_lamparas
 from .lineas import LAMPARAS, NOMBRES_LAMPARAS, normalizar_lampara
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from . import reporte
@@ -74,6 +74,12 @@ def resultado_a_dict(r: Resultado) -> dict:
                 "snr": float(c.snr),
                 "estado": c.estado,
                 "pasa": c.pasa,
+                "u_ref_nm": c.u_ref_nm,
+                "u_rep_nm": c.u_rep_nm,
+                "u_res_nm": c.u_res_nm,
+                "repeticiones": c.repeticiones,
+                "incertidumbre_nm": _f(c.incertidumbre_nm),
+                "conformidad": c.conformidad,
             }
             for c in r.comparaciones
         ],
@@ -81,6 +87,8 @@ def resultado_a_dict(r: Resultado) -> dict:
         "avisos": list(r.avisos),
         "lampara": r.lampara,
         "rango": r.rango,
+        "incertidumbre": r.incertidumbre,
+        "regla_decision": r.regla_decision,
     }
 
 
@@ -200,6 +208,8 @@ class Sesion:
             "config": {
                 "factor_tolerancia": self.config.factor_tolerancia,
                 "resolucion_esperada_nm": self.config.resolucion_esperada_nm,
+                "regla_decision": self.config.regla_decision,
+                "reglas_decision": REGLAS_DECISION,
             },
             "adquisicion": self._adquisicion(info),
             "condiciones": self.condiciones,
@@ -412,8 +422,13 @@ class Sesion:
         return bool(np.abs(diferencia).max() < 0.01)
 
     # -- acciones -------------------------------------------------------
-    def configurar(self, factor_tolerancia=None, resolucion_esperada_nm=None, condiciones=None):
+    def configurar(self, factor_tolerancia=None, resolucion_esperada_nm=None, condiciones=None,
+                   regla_decision=None):
         with self._candado:
+            if regla_decision is not None:
+                if regla_decision not in REGLAS_DECISION:
+                    raise ValueError("Regla de decisión desconocida")
+                self.config.regla_decision = regla_decision
             for clave, valor in (condiciones or {}).items():
                 if clave in ("fibra", "ranura", "responsable"):
                     self.condiciones[clave] = str(valor or "")[:80]
@@ -645,7 +660,8 @@ class Sesion:
                                     fijos=med.AJUSTES_FIJOS,
                                     correcciones_aplicadas=self._correcciones["aplicadas"],
                                     exploracion_ms=self.plan.exploracion_tiempo_us / 1000,
-                                    tiempo_total_s=round(sum(g["tiempo_us"] * g["promedios"] for g in datos["grupos"]) / 1e6, 2))
+                                    tiempo_total_s=round(sum(g["tiempo_us"] * g["promedios"] * g.get("repeticiones", 1)
+                                                               for g in datos["grupos"]) / 1e6, 2))
         # Se muestran solo los grupos con picos usados en la calibración (el tiempo total incluye todos)
         datos["grupos"] = med.grupos_usados(datos["lineas"], datos["grupos"])
         datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())

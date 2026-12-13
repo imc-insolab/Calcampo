@@ -30,6 +30,8 @@ class Pico:
     altura: float  # cuentas sobre la línea base
     snr: float
     estado: str = NORMAL
+    repeticiones: int = 1  # lecturas repetidas en que se midió el centro
+    desv_repeticion_pixel: float | None = None  # desviación estándar del centro entre repeticiones
 
     @property
     def confiable(self) -> bool:

@@ -4,6 +4,7 @@ from .calibracion import Resultado
 
 VEREDICTOS = {
     "calibrado": "CALIBRADO: todas las líneas dentro de tolerancia",
+    "calibrado_sin_margen": "CALIBRADO SIN MARGEN: dentro de tolerancia, pero la incertidumbre no permite asegurarlo",
     "fuera_de_tolerancia": "FUERA DE TOLERANCIA: se recomiendan coeficientes nuevos",
     "no_concluyente": "NO CONCLUYENTE",
 }
@@ -44,8 +45,16 @@ def texto_resultado(r: Resultado) -> str:
         for z in g["zonas_sin_lineas"]:
             cambio = "" if z["cambio_max_nm"] is None else f"; los coeficientes nuevos mueven la λ hasta {z['cambio_max_nm']:.3f} nm"
             lineas.append(f"Sin líneas (extrapolación): {z['nm'][0]:.1f}–{z['nm'][1]:.1f} nm, {z['fraccion']:.0%} del detector{cambio}")
+    inc = r.incertidumbre
+    if inc:
+        v = inc["valido_nm"]
+        lineas.append(f"Error del instrumento: {inc['error_nm']:.3f} nm · U = {inc['incertidumbre_nm']:.3f} nm "
+                      f"(k = {inc['k']:g}, {inc['repeticiones']} repeticiones)"
+                      + (f", válido entre {v[0]:.1f} y {v[1]:.1f} nm" if v else ""))
+        if inc.get("error_previsto_nm") is not None:
+            lineas.append(f"Previsto con los coeficientes recomendados: {inc['error_previsto_nm']:.3f} nm (no verificado)")
     lineas.append("")
-    lineas.append(VEREDICTOS[r.veredicto])
+    lineas.append(VEREDICTOS.get(r.veredicto, r.veredicto))
     lineas.append("")
     nombres = ["Intercepto (c0)", "1er coeficiente (c1)", "2do coeficiente (c2)", "3er coeficiente (c3)"]
     lineas.append(f"{'Coeficiente':<22}{'Actual':>18}{'Recomendado':>18}")

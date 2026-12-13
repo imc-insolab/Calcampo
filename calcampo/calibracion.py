@@ -10,6 +10,9 @@ Flujo:
    coeficientes vigentes, con un orden que depende de cuántas líneas hay y de
    qué fracción del detector cubren (fuera de ese tramo la corrección es una
    extrapolación: un orden alto puede desviarse varios nm en los extremos).
+7. Error del instrumento e incertidumbre (GUM, JCGM 100:2008): ver `estimar_incertidumbre`.
+   Con la regla de decisión "banda_guarda" (ILAC G8) una línea es conforme solo si
+   |desviación| + U ≤ tolerancia.
 6. Rango: tramo del detector calibrado (interpolación) frente al rango total
    del equipo, y cuánto cambian los coeficientes nuevos la λ de cada píxel,
    sobre todo en las zonas sin líneas, donde no se puede comprobar.
@@ -31,7 +34,19 @@ ORDEN_MAXIMO = 3  # los equipos Ocean usan un polinomio de orden 3
 # líneas usadas: (cobertura mínima, orden). Con poca cobertura una corrección
 # cúbica se ajusta bien dentro del tramo pero se dispara fuera de él.
 ORDEN_POR_COBERTURA = ((0.70, 3), (0.50, 2), (0.0, 1))
-PUNTOS_CURVA_CAMBIO = 300  # puntos de la curva "cambio de λ por píxel" que se guardan
+PUNTOS_CURVA_CAMBIO = 300
+
+# Incertidumbre (ver `estimar_incertidumbre`)
+K_COBERTURA = 2.0  # U = k · u, ≈ 95 %
+U_REF_POR_DEFECTO = 0.001  # nm, si NIST no da la incertidumbre de la línea (conservador)
+FRACCION_MUESTREO = 0.05  # límite práctico del centro subpíxel, en píxeles (semiancho, rectangular)
+REPETICIONES_TABLA = (1, 2, 3, 5, 10, 20)
+BANDA_GUARDA = "banda_guarda"  # conforme si |desviación| + U ≤ tolerancia (ILAC G8)
+SIMPLE = "simple"  # conforme si |desviación| ≤ tolerancia; la U es solo informativa
+REGLAS_DECISION = {
+    BANDA_GUARDA: "Con banda de guarda: conforme si |desviación| + U ≤ tolerancia (ILAC G8)",
+    SIMPLE: "Simple: conforme si |desviación| ≤ tolerancia; la incertidumbre solo se informa",
+}  # puntos de la curva "cambio de λ por píxel" que se guardan
 
 
 @dataclass
@@ -43,6 +58,7 @@ class Configuracion:
     orden_maximo: int = ORDEN_MAXIMO
     lampara: str = LAMPARA_POR_DEFECTO  # lámpara que tiene el cliente (ver lineas.LAMPARAS)
     lineas: tuple[LineaReferencia, ...] | None = None  # None: las de `lampara`
+    regla_decision: str = BANDA_GUARDA  # ver REGLAS_DECISION
 
     def lineas_referencia(self) -> tuple[LineaReferencia, ...]:
         """Solo las líneas de los elementos de la lámpara elegida."""
@@ -63,6 +79,14 @@ class ComparacionLinea:
     medida_nueva_nm: float | None = None  # con los coeficientes recomendados
     desviacion_nueva_nm: float | None = None
     usada_en_ajuste: bool = False
+    # Incertidumbre de la desviación medida en esta línea (1σ, nm) y expandida (k = 2)
+    u_ref_nm: float = 0.0  # valor de referencia (NIST)
+    u_rep_nm: float = 0.0  # repetibilidad del centro (tipo A) o, con una lectura, la del ajuste del pico
+    u_res_nm: float = 0.0  # muestreo del detector
+    repeticiones: int = 1
+    desv_una_lectura_nm: float | None = None  # dispersión del centro entre lecturas (una sola lectura)
+    incertidumbre_nm: float | None = None  # U = k · √(u_ref² + u_rep² + u_res²)
+    conformidad: str | None = None  # "conforme" / "sin_margen" / "no_conforme" (None: no se evalúa)
 
 
 @dataclass
@@ -86,6 +110,8 @@ class Resultado:
     lampara: str = LAMPARA_POR_DEFECTO  # lámpara con la que se midió
     lineas_referencia: tuple = field(default=(), repr=False)  # líneas de esa lámpara (útiles y vecinas)
     rango: dict | None = None  # ver `analizar_rango`
+    incertidumbre: dict | None = None  # ver `estimar_incertidumbre`
+    regla_decision: str = BANDA_GUARDA
 
 
 def _dispersion_local(coeficientes, pixel):
@@ -108,6 +134,109 @@ def orden_para(n_lineas: int, orden_maximo: int = ORDEN_MAXIMO) -> int | None:
     else:
         orden = n_lineas - 2
     return min(orden, orden_maximo)
+
+
+def _componentes_linea(linea: LineaReferencia, pico: Pico, dispersion: float) -> dict:
+    """Incertidumbre (1σ, nm) de la desviación medida en una línea."""
+    u_ref = float(linea.incertidumbre_nm) if linea.incertidumbre_nm else U_REF_POR_DEFECTO
+    n = max(int(getattr(pico, "repeticiones", 1) or 1), 1)
+    desv = getattr(pico, "desv_repeticion_pixel", None)
+    if desv is not None and n >= 2:
+        una = desv * dispersion  # dispersión de una lectura
+        u_rep = una / np.sqrt(n)
+    else:
+        # Con una sola lectura: la incertidumbre del ajuste gaussiano del centro (ya es la de esa lectura).
+        una = None
+        u_rep = float(pico.incertidumbre_pixel) * dispersion
+    u_res = FRACCION_MUESTREO * dispersion / np.sqrt(3)
+    u = float(np.sqrt(u_ref**2 + u_rep**2 + u_res**2))
+    return {"u_ref_nm": u_ref, "u_rep_nm": float(u_rep), "u_res_nm": float(u_res), "repeticiones": n,
+            "desv_una_lectura_nm": None if una is None else float(una), "incertidumbre_nm": K_COBERTURA * u}
+
+
+def _error_modelo(p, delta, pesos, orden, n_pix, orden_maximo) -> tuple[float | None, str]:
+    """Incertidumbre del polinomio entre líneas: validación dejando una fuera.
+
+    Se repite el ajuste sin cada línea interior (las de los extremos quedarían en
+    extrapolación) y se mide cuánto falla al predecirla. Incluye el residuo del
+    ajuste y el error de interpolación entre líneas.
+    """
+    p, delta, pesos = (np.asarray(v, float) for v in (p, delta, pesos))
+    orden_ = np.argsort(p)
+    p, delta, pesos = p[orden_], delta[orden_], pesos[orden_]
+    errores = []
+    for i in range(1, len(p) - 1):
+        resto = np.ones(len(p), bool)
+        resto[i] = False
+        o = orden_correccion(p[resto], n_pix, orden_maximo)
+        o = min(o, orden) if o is not None else None
+        if o is None or resto.sum() < o + 2:  # sin grados de libertad no se puede validar
+            continue
+        corr = _ajustar_correccion(p[resto], delta[resto], pesos[resto], o, n_pix)
+        errores.append(float(evaluar_polinomio(corr, p[i])) - delta[i])
+    if len(errores) >= 3:
+        return float(np.sqrt(np.mean(np.square(errores)))), f"validación dejando una fuera ({len(errores)} líneas)"
+    return None, "sin líneas suficientes para la validación dejando una fuera"
+
+
+def estimar_incertidumbre(comparaciones, u_modelo, metodo_modelo, error_estandar, rango, tiempo_lectura_s=None):
+    """Error del instrumento e incertidumbre expandida, válidos en el tramo con líneas.
+
+    Componentes (1σ, nm), sumadas en cuadratura según la GUM:
+    - u_ref: valor de la línea en NIST ASD (tipo B).
+    - u_rep: repetibilidad del centro del pico, desviación estándar de N lecturas / √N (tipo A).
+    - u_modelo: polinomio e interpolación entre líneas (validación dejando una fuera; si no se
+      puede, el error estándar del ajuste).
+    - u_res: muestreo del detector, FRACCION_MUESTREO píxel con distribución rectangular (tipo B).
+    """
+    usadas = [c for c in comparaciones if c.pasa is not None and c.usada_en_ajuste]
+    if not usadas:
+        return None
+    if u_modelo is None:
+        u_modelo = error_estandar if error_estandar is not None else 0.0
+        if error_estandar is not None:
+            metodo_modelo += "; se usa el error estándar del ajuste"
+    u_lineas = [c.incertidumbre_nm / K_COBERTURA for c in usadas]
+    peor = max(usadas, key=lambda c: c.incertidumbre_nm)
+    u_inst = float(np.sqrt(max(u_lineas) ** 2 + u_modelo**2))
+    n = max(c.repeticiones for c in usadas)
+
+    def mediana(clave):
+        return float(np.median([getattr(c, clave) for c in usadas]))
+
+    # Repetibilidad de una sola lectura: la medida entre repeticiones o, si no hay, la del ajuste del pico.
+    una = [c.desv_una_lectura_nm for c in usadas if c.desv_una_lectura_nm is not None]
+    s1 = float(np.median(una)) if una else mediana("u_rep_nm")
+    otras = float(np.sqrt(peor.u_ref_nm**2 + peor.u_res_nm**2 + u_modelo**2))
+    s1_peor = peor.desv_una_lectura_nm if peor.desv_una_lectura_nm is not None else peor.u_rep_nm
+    tabla = []
+    for m in REPETICIONES_TABLA:
+        u_rep_m = s1_peor / np.sqrt(m)
+        tabla.append({
+            "repeticiones": m,
+            "factor": float(1 / np.sqrt(m)),
+            "u_rep_nm": float(s1 / np.sqrt(m)),
+            "incertidumbre_nm": float(K_COBERTURA * np.sqrt(u_rep_m**2 + otras**2)),
+            "tiempo_s": None if tiempo_lectura_s is None else float(tiempo_lectura_s * m),
+        })
+    cal = (rango or {}).get("calibrado")
+    return {
+        "k": K_COBERTURA,
+        "repeticiones": n,
+        "u_ref_nm": mediana("u_ref_nm"),
+        "u_rep_nm": mediana("u_rep_nm"),
+        "u_res_nm": mediana("u_res_nm"),
+        "u_modelo_nm": float(u_modelo),
+        "metodo_modelo": metodo_modelo,
+        "u_combinada_nm": u_inst,
+        "incertidumbre_nm": K_COBERTURA * u_inst,
+        "error_nm": float(max(abs(c.desviacion_nm) for c in usadas)),
+        "error_previsto_nm": (None if any(c.desviacion_nueva_nm is None for c in usadas)
+                              else float(max(abs(c.desviacion_nueva_nm) for c in usadas))),
+        "valido_nm": None if not cal else list(cal["nm"]),
+        "tabla_repeticiones": tabla,
+        "tiempo_lectura_s": tiempo_lectura_s,
+    }
 
 
 def cobertura_de(pixeles, n_pix: int) -> float:
@@ -392,6 +521,7 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
             snr=pico.snr,
             estado=pico.estado,
             pasa=None if pico.estado == SATURADO_DESCARTADO else abs(desviacion) <= tolerancia,
+            **_componentes_linea(linea, pico, _dispersion_local(coef, pico.pixel)),
         ))
 
     for c in comparaciones:
@@ -413,6 +543,7 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
     orden_lineas = orden_para(len(para_ajuste), config.orden_maximo)
     orden = orden_correccion([c.pixel for c in para_ajuste], n_pix, config.orden_maximo)
     coef_nuevos = None
+    u_modelo, metodo_modelo = None, "sin ajuste"
     cobertura = cobertura_de([c.pixel for c in para_ajuste], n_pix)
 
     if orden is not None and n_confiables >= 1:
@@ -424,6 +555,7 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
         ])
         pesos = 1.0 / incert
         coef_nuevos = _sumar(coef, _ajustar_correccion(p, delta, pesos, orden, n_pix))
+        u_modelo, metodo_modelo = _error_modelo(p, delta, pesos, orden, n_pix, config.orden_maximo)
 
         for c in para_ajuste:
             c.usada_en_ajuste = True
@@ -459,13 +591,28 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
     rms_actual = rms([c.desviacion_nm for c in evaluadas])
     rms_nuevo = rms([c.desviacion_nueva_nm for c in evaluadas]) if coef_nuevos is not None else None
 
+    regla = config.regla_decision if config.regla_decision in REGLAS_DECISION else BANDA_GUARDA
+    for c in evaluadas:
+        if not c.pasa:
+            c.conformidad = "no_conforme"
+        elif abs(c.desviacion_nm) + (c.incertidumbre_nm or 0.0) <= tolerancia:
+            c.conformidad = "conforme"
+        else:
+            c.conformidad = "sin_margen"
+
     if n_confiables == 0:
         veredicto = "no_concluyente"
         avisos.append("Ninguna línea de referencia se midió de forma confiable.")
-    elif all(c.pasa for c in evaluadas):
-        veredicto = "calibrado"
-    else:
+    elif not all(c.pasa for c in evaluadas):
         veredicto = "fuera_de_tolerancia"
+    elif regla == BANDA_GUARDA and any(c.conformidad == "sin_margen" for c in evaluadas):
+        veredicto = "calibrado_sin_margen"
+        avisos.append(
+            "Todas las líneas están dentro de la tolerancia, pero en alguna la desviación más la "
+            "incertidumbre la supera: no se puede asegurar la conformidad (regla con banda de guarda)."
+        )
+    else:
+        veredicto = "calibrado"
 
     r2 = error_estandar = None
     usadas = [c for c in comparaciones if c.usada_en_ajuste and c.desviacion_nueva_nm is not None]
@@ -494,7 +641,12 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
                     "comprobarlo. Si va a medir en ese tramo, verifíquelo con una lámpara que tenga líneas ahí."
                 )
 
+    incertidumbre = estimar_incertidumbre(comparaciones, u_modelo, metodo_modelo, error_estandar, rango,
+                                          config_tiempo_lectura(espectro))
+
     return Resultado(
+        incertidumbre=incertidumbre,
+        regla_decision=regla,
         rango=rango,
         r2=r2,
         error_estandar_nm=error_estandar,
@@ -514,6 +666,14 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
         lampara=normalizar_lampara(config.lampara),
         lineas_referencia=config.lineas_referencia(),
     )
+
+
+def config_tiempo_lectura(espectro: Espectro) -> float | None:
+    """Duración de una lectura (todos los grupos, sin repetir), si la medición la informa."""
+    grupos = (espectro.metadatos or {}).get("grupos") if getattr(espectro, "metadatos", None) else None
+    if not grupos:
+        return None
+    return float(sum(g["tiempo_us"] * g["promedios"] for g in grupos) / 1e6)
 
 
 def cobertura_lamparas(longitudes_onda, resolucion_nm: float | None = None) -> list[dict]:

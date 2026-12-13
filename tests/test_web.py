@@ -88,7 +88,11 @@ def test_configuracion_y_errores(servidor):
     base, _ = servidor
     llamar(base, "/api/conectar", {"simulado": True})
     e = llamar(base, "/api/configurar", {"factor_tolerancia": 0.25, "resolucion_esperada_nm": 1.0})
-    assert e["config"] == {"factor_tolerancia": 0.25, "resolucion_esperada_nm": 1.0}
+    assert {k: e["config"][k] for k in ("factor_tolerancia", "resolucion_esperada_nm")} == {
+        "factor_tolerancia": 0.25, "resolucion_esperada_nm": 1.0}
+    assert e["config"]["regla_decision"] == "banda_guarda"
+    e = llamar(base, "/api/configurar", {"regla_decision": "simple"})
+    assert e["config"]["regla_decision"] == "simple"
     with pytest.raises(urllib.error.HTTPError) as err:
         llamar(base, "/api/oscuro", {})  # todavía no se midió la lámpara
     assert err.value.code == 409
