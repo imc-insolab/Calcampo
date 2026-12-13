@@ -5,7 +5,7 @@ implementaciones:
 
 - `EquipoOceanDirect`: un equipo real por USB con el SDK OceanDirect
   (paquete de Python `oceandirect`, que se instala con el SDK de Ocean).
-- `EquipoSimulado`: una lámpara Hg-Ar simulada, para probar sin hardware.
+- `EquipoSimulado`: una lámpara de calibración simulada (Hg-Ar por defecto), para probar sin hardware.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .espectro import coeficientes_desde_eje, evaluar_polinomio
-from .lineas import LINEAS_HG_AR
+from .lineas import LAMPARA_POR_DEFECTO, cargar_lineas
 
 
 @dataclass
@@ -235,7 +235,7 @@ class EquipoOceanDirect(Equipo):
 
 
 class EquipoSimulado(Equipo):
-    """Lámpara Hg-Ar simulada con respuesta lineal en el tiempo y saturación.
+    """Lámpara de calibración simulada con respuesta lineal en el tiempo y saturación.
 
     - coef_reales: relación píxel → λ verdadera (la que la calibración debe hallar).
     - coef_equipo: la que tiene grabada el equipo (posiblemente desajustada).
@@ -256,11 +256,12 @@ class EquipoSimulado(Equipo):
         intensidad_por_ms: float = 400.0,
         semilla: int = 0,
         lineas=None,
+        lampara: str = LAMPARA_POR_DEFECTO,
         continuo_por_ms: float = 0.0,
         pixeles_calientes: dict | None = None,
     ):
         """`lineas`: lista de (λ nm, intensidad relativa) para simular otra
-        lámpara; por defecto las de Hg-Ar. `continuo_por_ms`: amplitud de un
+        lámpara; por defecto las de `lampara` (ver lineas.LAMPARAS). `continuo_por_ms`: amplitud de un
         fondo continuo (halógena, luz ambiente). `factor_intensidad` se puede
         cambiar en cualquier momento para simular una lámpara inestable."""
         self.coef_reales = np.asarray(coef_reales, float)
@@ -277,22 +278,10 @@ class EquipoSimulado(Equipo):
         self.factor_intensidad = 1.0
         self.adquisiciones = 0
 
-        # Perfil de la lámpara en cuentas por ms: intensidad relativa de NIST
-        # comprimida (raíz) para tener un rango dinámico realista.
-        sigma = fwhm_pixeles / 2.3548
-        perfil = np.zeros(n_pixeles)
-        if lineas is None:
-            lineas = [(l.longitud_onda, l.intensidad_nist or 100.0) for l in LINEAS_HG_AR]
-        for lam, intensidad in lineas:
-            if lam_real.min() < lam < lam_real.max():
-                c = np.interp(lam, lam_real, p)
-                rel = np.sqrt(intensidad / 1000.0)
-                perfil += intensidad_por_ms * rel * np.exp(-0.5 * ((p - c) / sigma) ** 2)
-        if continuo_por_ms:
-            centro = (lam_real.min() + lam_real.max()) / 2
-            ancho = (lam_real.max() - lam_real.min()) / 3
-            perfil += continuo_por_ms * np.exp(-0.5 * ((lam_real - centro) / ancho) ** 2)
-        self._perfil = perfil
+        self._lam_real, self._fwhm_pixeles = lam_real, fwhm_pixeles
+        self._intensidad_por_ms, self._continuo_por_ms = intensidad_por_ms, continuo_por_ms
+        self.lampara = lampara if lineas is None else None
+        self._perfil = self._calcular_perfil(lineas if lineas is not None else self._lineas_de(lampara))
         # {píxel: cuentas por ms} que se suman aunque la lámpara esté apagada
         self._calientes = np.zeros(n_pixeles)
         for i, tasa in (pixeles_calientes or {}).items():
@@ -308,6 +297,35 @@ class EquipoSimulado(Equipo):
             tiempo_min_us=tiempo_min_us,
             tiempo_max_us=tiempo_max_us,
         )
+
+    @staticmethod
+    def _lineas_de(lampara):
+        # Intensidad relativa a la mediana de su elemento: comparable entre los gases de la lámpara.
+        return [(l.longitud_onda, 1000.0 * (l.intensidad_relativa or 0.1)) for l in cargar_lineas(lampara)]
+
+    def _calcular_perfil(self, lineas):
+        """Perfil de la lámpara en cuentas por ms: intensidad relativa comprimida
+        (raíz) para tener un rango dinámico realista."""
+        lam_real = self._lam_real
+        p = np.arange(len(lam_real), dtype=float)
+        sigma = self._fwhm_pixeles / 2.3548
+        perfil = np.zeros(len(lam_real))
+        for lam, intensidad in lineas:
+            if lam_real.min() < lam < lam_real.max():
+                c = np.interp(lam, lam_real, p)
+                rel = np.sqrt(intensidad / 1000.0)
+                perfil += self._intensidad_por_ms * rel * np.exp(-0.5 * ((p - c) / sigma) ** 2)
+        if self._continuo_por_ms:
+            centro = (lam_real.min() + lam_real.max()) / 2
+            ancho = (lam_real.max() - lam_real.min()) / 3
+            perfil += self._continuo_por_ms * np.exp(-0.5 * ((lam_real - centro) / ancho) ** 2)
+        return perfil
+
+    def cambiar_lampara(self, lampara: str) -> None:
+        """Simula que se conectó otra lámpara (la que el usuario eligió)."""
+        if lampara != self.lampara:
+            self.lampara = lampara
+            self._perfil = self._calcular_perfil(self._lineas_de(lampara))
 
     def configurar(self, tiempo_us: int, promedios: int) -> None:
         if not self.info.tiempo_min_us <= tiempo_us <= self.info.tiempo_max_us:

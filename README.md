@@ -1,7 +1,9 @@
 # Calcampo
 
 Verificación en campo de la calibración en longitud de onda de espectrómetros
-Ocean Optics / Ocean Insight con una lámpara Hg-Ar.
+Ocean Optics / Ocean Insight con una lámpara de calibración: Hg-Ar, Hg, Ar o Xe.
+Antes de medir, la app pregunta qué lámpara tiene el cliente y solo usa las
+líneas de los elementos de esa lámpara.
 
 ## Estado
 
@@ -19,9 +21,11 @@ Pasos 1 a 3 de 4: núcleo de cálculo, medición con el equipo conectado y app w
 - Detecta los picos y mide su centro subpíxel (ajuste gaussiano) y su FWHM.
   Un pico saturado se ajusta solo con sus flancos y se marca como
   "estimado"; si no tiene flancos suficientes, se excluye.
-- Empareja los picos con las líneas Hg I / Ar I de NIST
-  (`calcampo/datos/lineas_nist_hg_ar.csv`), descartando las que pueden estar
-  mezcladas con una vecina según la resolución del equipo.
+- Empareja los picos con las líneas de NIST de la lámpara elegida
+  (`calcampo/datos/lineas_nist.csv`: Hg I, Ar I y Xe I en aire, 200–1100 nm;
+  lámparas en `calcampo/lineas.py`, `LAMPARAS`), descartando las que pueden
+  estar mezcladas con una vecina de cualquiera de los elementos de la lámpara
+  según la resolución del equipo.
 - Calcula la desviación de cada línea. La **tolerancia** es
   `factor × resolución`, con la resolución medida del FWHM de los propios
   picos (factor 0,5 por defecto) y comparada con la esperada si se indica.
@@ -56,9 +60,9 @@ Requisitos en el computador que tiene el espectrómetro por USB:
 3. Cerrar OceanView (no puede usar el equipo al mismo tiempo).
 
 ```
-python -m calcampo.medir                    # primer equipo USB
-python -m calcampo.medir --serie ST01234    # un equipo concreto
-python -m calcampo.medir --simulado         # sin hardware, para probar
+python -m calcampo.medir --lampara Hg-Ar                    # primer equipo USB
+python -m calcampo.medir --lampara Xe --serie ST01234       # un equipo concreto
+python -m calcampo.medir --lampara Hg-Ar --simulado         # sin hardware, para probar
 ```
 
 El programa:
@@ -133,15 +137,16 @@ Opciones: `--simulado`, `--puerto N`, `--no-abrir`.
 
 ## Diagnóstico
 
-El programa avisa si no llega luz, si la fuente es continua o no es Hg-Ar,
-si faltan las líneas de Hg o de Ar, si hay luz ambiente, si el oscuro se tomó
+El programa avisa si no llega luz, si la fuente es continua o no es la lámpara
+elegida (y sugiere cuál parece ser), si se ven líneas de un gas que la lámpara
+elegida no tiene, si en una Hg-Ar faltan las líneas de Hg o de Ar, si hay luz ambiente, si el oscuro se tomó
 con la lámpara encendida, si la lámpara aún se calienta o cambió de
 intensidad, si hay píxeles calientes (los ignora), si el R² del ajuste se
 aleja de 1 (línea mal asignada) y si el equipo entrega datos fuera de rango.
 
 Basado en la guía de calibración de Ocean (MNL-1015): polinomio de orden 3,
-centro subpíxel, picos sin saturar y prioridad a las líneas prominentes de
-Hg-Ar que lista Ocean.
+centro subpíxel, picos sin saturar y prioridad a las líneas prominentes que
+lista Ocean (Hg-Ar: MNL-1015; Xe: guía de las lámparas AR-2…XE-2, solo Xe I).
 
 ## Coeficientes de fábrica
 

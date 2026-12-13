@@ -1,14 +1,14 @@
 """Medición con el equipo conectado, desde la consola.
 
 Uso:
-    python -m calcampo.medir                 # primer equipo USB que encuentre
-    python -m calcampo.medir --serie ST01234 # un equipo concreto
-    python -m calcampo.medir --simulado      # sin hardware
+    python -m calcampo.medir --lampara Hg-Ar   # primer equipo USB que encuentre
+    python -m calcampo.medir --lampara Xe --serie ST01234  # un equipo concreto
+    python -m calcampo.medir --lampara Hg-Ar --simulado    # sin hardware
     python -m calcampo.medir --info          # solo muestra los datos del equipo
 
 En dos fases, cuando quien opera no está frente a la consola:
-    python -m calcampo.medir --fase lampara              # lámpara encendida
-    python -m calcampo.medir --fase oscuro --carpeta X   # lámpara apagada o tapada
+    python -m calcampo.medir --lampara Hg-Ar --fase lampara              # lámpara encendida
+    python -m calcampo.medir --lampara Hg-Ar --fase oscuro --carpeta X   # lámpara apagada o tapada
 
 Guarda los espectros (exploración, lámpara y oscuro de cada grupo) en una
 carpeta con fecha, para poder revisarlos o repetir el análisis.
@@ -27,6 +27,7 @@ import numpy as np
 from .calibracion import Configuracion
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from .informe import texto_resultado
+from .lineas import LAMPARAS
 from .medicion import ConfigMedicion, analizar_medicion, combinar, medir_lampara, medir_oscuro, planificar
 
 
@@ -58,15 +59,19 @@ def main(argv=None):
     ap.add_argument("--resolucion-esperada", type=float, help="Resolución esperada del equipo, en nm")
     ap.add_argument("--salida", default="mediciones", help="Carpeta donde guardar las mediciones")
     ap.add_argument("--info", action="store_true", help="Solo mostrar los datos del equipo")
+    ap.add_argument("--lampara", choices=list(LAMPARAS),
+                    help="Lámpara de calibración conectada: solo se usan las líneas de sus elementos")
     ap.add_argument("--fase", choices=["todo", "lampara", "oscuro"], default="todo")
     ap.add_argument("--carpeta", help="Con --fase oscuro: carpeta que dejó la fase lampara")
     args = ap.parse_args(argv)
+    if not args.info and not args.lampara:
+        ap.error("indique la lámpara de calibración con --lampara (" + ", ".join(LAMPARAS) + ")")
     if args.fase == "oscuro" and not args.carpeta:
         ap.error("--fase oscuro necesita --carpeta")
 
     try:
         if args.simulado:
-            equipo = EquipoSimulado(coef_equipo=(340.4, 0.36, -1.5e-5, -1.0e-9))
+            equipo = EquipoSimulado(coef_equipo=(340.4, 0.36, -1.5e-5, -1.0e-9), lampara=args.lampara or "Hg-Ar")
         else:
             equipo = EquipoOceanDirect(args.serie)
     except SinEquipo as e:
@@ -91,7 +96,7 @@ def main(argv=None):
                 raise SystemExit("El equipo conectado no es el de la fase lampara.")
         else:
             if args.fase == "todo":
-                input("Encienda la lámpara Hg-Ar, conecte la fibra, espere a que se estabilice y pulse Enter...")
+                input(f"Encienda la lámpara {args.lampara}, conecte la fibra, espere a que se estabilice y pulse Enter...")
             plan = planificar(equipo, cfg)
             if not plan.grupos:
                 raise SystemExit("\n".join(plan.avisos))
@@ -107,7 +112,7 @@ def main(argv=None):
                 (carpeta / "plan.pkl").write_bytes(pickle.dumps(plan))
                 (carpeta / "serie.txt").write_text(info.numero_serie)
                 print(f"\nLámpara medida. Apague o tape la lámpara y ejecute:\n"
-                      f"  python -m calcampo.medir --fase oscuro --carpeta \"{carpeta}\"")
+                      f"  python -m calcampo.medir --lampara {args.lampara} --fase oscuro --carpeta \"{carpeta}\"")
                 return
             if args.simulado:
                 equipo.lampara_encendida = False
@@ -123,7 +128,8 @@ def main(argv=None):
 
         resultado = analizar_medicion(
             medicion,
-            Configuracion(factor_tolerancia=args.factor, resolucion_esperada_nm=args.resolucion_esperada),
+            Configuracion(factor_tolerancia=args.factor, resolucion_esperada_nm=args.resolucion_esperada,
+                          lampara=args.lampara),
         )
         print()
         print(texto_resultado(resultado))

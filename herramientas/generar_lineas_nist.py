@@ -1,11 +1,11 @@
-"""Genera calcampo/datos/lineas_nist_hg_ar.csv a partir de una consulta de NIST ASD.
+"""Genera calcampo/datos/lineas_nist.csv a partir de una consulta de NIST ASD.
 
 Uso:
     python herramientas/generar_lineas_nist.py consulta_nist.tsv
 
-La consulta es la del formulario de líneas de NIST ASD con spectra=Hg;Ar,
+La consulta es la del formulario de líneas de NIST ASD con spectra=Hg;Ar;Xe,
 200–1100 nm, longitudes de onda en aire, y "Format output: Tab-delimited"
-(format=3). Se conservan solo las especies neutras (Hg I, Ar I), que son las
+(format=3). Se conservan solo las especies neutras (Hg I, Ar I, Xe I), que son las
 que emite una lámpara de calibración de baja presión.
 """
 
@@ -14,11 +14,16 @@ import re
 import sys
 from pathlib import Path
 
-DESTINO = Path(__file__).resolve().parents[1] / "calcampo" / "datos" / "lineas_nist_hg_ar.csv"
+DESTINO = Path(__file__).resolve().parents[1] / "calcampo" / "datos" / "lineas_nist.csv"
 
 
 def limpiar(valor: str) -> str:
     return valor.strip().strip('"')
+
+
+def numero(valor: str) -> str:
+    m = re.match(r"\d+(\.\d+)?", valor)
+    return m.group() if m else ""
 
 
 def main(origen: str) -> None:
@@ -32,17 +37,18 @@ def main(origen: str) -> None:
                 continue
             observada = limpiar(r[col["obs_wl_air(nm)"]])
             ritz = limpiar(r[col["ritz_wl_air(nm)"]])
-            lam = observada or ritz
+            # NIST marca con "+", "?", etc. algunos valores: se deja solo el número.
+            lam = numero(observada) or numero(ritz)
             if not lam:
                 continue
-            incert = limpiar(r[col["unc_obs_wl"]]) if observada else limpiar(r[col["unc_ritz_wl"]])
+            incert = limpiar(r[col["unc_obs_wl"]]) if numero(observada) else limpiar(r[col["unc_ritz_wl"]])
             intensidad_txt = limpiar(r[col["intens"]])
             m = re.match(r"[\d.]+", intensidad_txt)
             filas.append({
                 "elemento": limpiar(r[col["element"]]),
                 "longitud_onda_aire_nm": lam,
                 "incertidumbre_nm": incert,
-                "fuente": "observada" if observada else "ritz",
+                "fuente": "observada" if numero(observada) else "ritz",
                 "intensidad_relativa": m.group() if m else "",
                 "intensidad_nist": intensidad_txt,
             })

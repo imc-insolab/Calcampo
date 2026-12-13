@@ -12,6 +12,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from .lineas import LAMPARA_POR_DEFECTO, NOMBRES_LAMPARAS
+
 VEREDICTOS = {
     "calibrado": ("CALIBRADO", "Todas las líneas están dentro de la tolerancia.", "ok"),
     "fuera_de_tolerancia": ("FUERA DE TOLERANCIA", "Una o más líneas superan la tolerancia.", "mal"),
@@ -343,8 +345,11 @@ def generar_html(datos: dict) -> str:
     resol_txt = (f"{n(resol['fwhm_nm'], 2)} nm (FWHM mediana de {resol['lineas']} líneas; "
                  f"{n(resol['fwhm_min_nm'], 2)} a {n(resol['fwhm_max_nm'], 2)} nm según la zona)"
                  if resol else "No medida")
+    lampara = datos.get("lampara") or LAMPARA_POR_DEFECTO
+    nombre_lampara = NOMBRES_LAMPARAS.get(lampara, lampara)
     filas_eq = [
         ("Número de serie", eq.get("numero_serie")), ("Modelo", eq.get("modelo")),
+        ("Lámpara de calibración", nombre_lampara),
         ("Rango", f'{n(eq["rango_nm"][0], 1)} – {n(eq["rango_nm"][1], 1)} nm · {eq.get("n_pixeles")} píxeles'),
         ("Resolución", resol_txt),
         ("Dispersión", f'{n((datos.get("resolucion") or {}).get("dispersion_nm_px"), 3)} nm/píxel'),
@@ -383,7 +388,7 @@ def generar_html(datos: dict) -> str:
 <div class="barra"><button onclick="window.print()">Imprimir o guardar PDF</button></div>
 <div class="cab">
   <div><h1>Reporte de verificación de calibración en longitud de onda</h1>
-  <div class="peq">Espectrómetro con lámpara de calibración Hg-Ar · Calcampo</div></div>
+  <div class="peq">Espectrómetro con lámpara de calibración {e(lampara)} · Calcampo</div></div>
   <div class="der">Reporte {e(numero)}<br>{e(datos.get("fecha_reporte", "").replace("T", " "))}</div>
 </div>
 
@@ -395,10 +400,10 @@ def generar_html(datos: dict) -> str:
 <section class="junto"><h2>Equipo y condiciones</h2><table class="equipo">{tabla_eq}</table></section>
 
 <section class="junto"><h2>Método</h2><p class="peq">
-Se midió una lámpara Hg-Ar en cuentas crudas, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
+Se midió una lámpara {e(nombre_lampara)} en cuentas crudas, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
 para cada grupo de picos (cerca del nivel objetivo, sin saturar); los valores usados en cada medición están en «Parámetros de adquisición».
 El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó con la longitud de onda en aire de la base NIST Atomic Spectra Database
-(prioridad a las líneas prominentes de Hg-Ar que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
+(solo líneas de los elementos de esa lámpara; prioridad a las prominentes que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
 Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).</p></section>
 
 {_nota_seleccion(datos, lecturas)}
@@ -442,6 +447,7 @@ def historial(carpeta: Path, serie: str | None = None) -> list[dict]:
             "numero_serie": d["equipo"]["numero_serie"], "veredicto": final.get("veredicto"),
             "resolucion_nm": resol.get("fwhm_nm"), "rms_nm": final.get("rms_actual_nm"),
             "verificado": len(d.get("lecturas") or []) > 1 or "verificacion" in d["resultados"],
+            "lampara": d.get("lampara") or LAMPARA_POR_DEFECTO,
         })
     return sorted(salida, key=lambda h: h["fecha"] or "", reverse=True)
 

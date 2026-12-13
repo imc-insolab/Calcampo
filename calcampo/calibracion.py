@@ -2,7 +2,7 @@
 
 Flujo:
 1. Detectar picos en el espectro de la lámpara (en píxeles).
-2. Emparejar cada pico con una línea de referencia Hg-Ar.
+2. Emparejar cada pico con una línea de referencia de la lámpara elegida.
 3. Desviación de cada línea = λ que da el equipo − λ de referencia.
 4. Tolerancia = factor × resolución, con la resolución medida del FWHM de
    los propios picos (y comparada con la que se espera del equipo).
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .espectro import Espectro, evaluar_polinomio
-from .lineas import LINEAS_HG_AR, LineaReferencia, lineas_en_rango
+from .lineas import LAMPARA_POR_DEFECTO, LineaReferencia, cargar_lineas, lineas_en_rango, normalizar_lampara
 from .picos import NORMAL, SATURADO_DESCARTADO, SATURADO_ESTIMADO, Pico, detectar_picos
 
 ORDEN_MAXIMO = 3  # los equipos Ocean usan un polinomio de orden 3
@@ -30,7 +30,12 @@ class Configuracion:
     radio_busqueda_nm: float | None = None  # None: max(1 nm, 3 × resolución)
     snr_minimo: float = 10.0
     orden_maximo: int = ORDEN_MAXIMO
-    lineas: tuple[LineaReferencia, ...] = LINEAS_HG_AR
+    lampara: str = LAMPARA_POR_DEFECTO  # lámpara que tiene el cliente (ver lineas.LAMPARAS)
+    lineas: tuple[LineaReferencia, ...] | None = None  # None: las de `lampara`
+
+    def lineas_referencia(self) -> tuple[LineaReferencia, ...]:
+        """Solo las líneas de los elementos de la lámpara elegida."""
+        return self.lineas if self.lineas is not None else cargar_lineas(normalizar_lampara(self.lampara))
 
 
 @dataclass
@@ -67,6 +72,8 @@ class Resultado:
     hallazgos: list = field(default_factory=list)  # diagnostico.Hallazgo
     r2: float | None = None  # del ajuste λ_ref vs píxel con los coeficientes recomendados (criterio de Ocean)
     error_estandar_nm: float | None = None  # del ajuste, con los grados de libertad
+    lampara: str = LAMPARA_POR_DEFECTO  # lámpara con la que se midió
+    lineas_referencia: tuple = field(default=(), repr=False)  # líneas de esa lámpara (útiles y vecinas)
 
 
 def _dispersion_local(coeficientes, pixel):
@@ -91,6 +98,17 @@ def orden_para(n_lineas: int, orden_maximo: int = ORDEN_MAXIMO) -> int | None:
     return min(orden, orden_maximo)
 
 
+def _ventana_mezcla(linea: LineaReferencia, otra: LineaReferencia) -> float:
+    """Distancia (en resoluciones) a la que `otra` puede contaminar el pico de `linea`."""
+    if (linea.intensidad_relativa and otra.intensidad_relativa
+            and otra.intensidad_relativa >= FACTOR_VECINA_INTENSA * linea.intensidad_relativa):
+        return 2.5
+    return 1.5
+
+
+FACTOR_VECINA_INTENSA = 3.0
+
+
 def emparejar(
     picos: list[Pico],
     coeficientes,
@@ -101,8 +119,10 @@ def emparejar(
 ):
     """Empareja líneas de referencia con picos, uno a uno, por cercanía.
 
-    Se descarta una línea si otra línea de la lista está a menos de
-    1,5 × resolución (el pico sería una mezcla de las dos). Con
+    Se descarta una línea si otra línea de la lista (de cualquier elemento de
+    la lámpara) está a menos de 1,5 × resolución (el pico sería una mezcla de
+    las dos), o a menos de 2,5 × resolución si esa otra es mucho más intensa
+    (el pico débil queda en el flanco del intenso y no se puede medir bien). Con
     `exigir_unico`, también si hay más de un pico o más de una línea útil
     dentro del radio (emparejamiento ambiguo).
     """
@@ -115,7 +135,7 @@ def emparejar(
             continue
         vecinas = [
             o for o in lineas
-            if o is not linea and abs(o.longitud_onda - linea.longitud_onda) < 1.5 * resolucion_nm
+            if o is not linea and abs(o.longitud_onda - linea.longitud_onda) < _ventana_mezcla(linea, o) * resolucion_nm
         ]
         if vecinas:
             continue
@@ -237,11 +257,12 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
             espectro.numero_serie, coef, None, config.resolucion_esperada_nm, None, [], None, None,
             None, None, 0.0, "no_concluyente",
             avisos + ["No se encontraron picos utilizables y no se indicó la resolución esperada."],
+            lampara=normalizar_lampara(config.lampara), lineas_referencia=config.lineas_referencia(),
         )
 
     tolerancia = config.factor_tolerancia * resolucion
     radio = config.radio_busqueda_nm or max(1.0, 3 * resolucion)
-    lineas = lineas_en_rango(*rango, config.lineas)
+    lineas = lineas_en_rango(*rango, config.lineas_referencia())
     pares = emparejar_iterativo(picos, coef, lineas, radio, resolucion, n_pix, config.orden_maximo)
 
     comparaciones = []
@@ -354,4 +375,6 @@ def analizar(espectro: Espectro, config: Configuracion | None = None, picos: lis
         cobertura=cobertura,
         veredicto=veredicto,
         avisos=avisos,
+        lampara=normalizar_lampara(config.lampara),
+        lineas_referencia=config.lineas_referencia(),
     )
