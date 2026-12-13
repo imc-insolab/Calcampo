@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+mediciones/
+reportes/
+calcampo_ajustes.json
+build/
+dist/
+.venv/
+coeficientes_fabrica.json
