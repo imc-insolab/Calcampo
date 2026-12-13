@@ -145,3 +145,43 @@ Investigación de diciembre de 2026. Las fuentes están al final. Las marcadas c
   https://assets.thermofisher.com/TFS-Assets/MSD/brochures/BR53063-guide-pharmaceutical-standards-uv-vis-spectrophotometers.pdf
 - Analytik Jena, nota técnica SPECORD (criterios USP):
   https://analytik-jena.com/import/assets/12573552_TechNote_SPECORD_0001_en.pdf
+
+## 5. Estado al 13 de diciembre de 2026 (revisión contra la rama `claude/project-thread-z813eh`, PR 1 a 7)
+
+### Ya implementado
+
+| Mejora de la sección 4 | Estado |
+| --- | --- |
+| 1. R² y error estándar | Hecho (`calibracion.py`, informe y reporte). |
+| 2. Pasos de OceanView y respaldo | Hecho: pasos con `oceanfactory` en informe y app; coeficientes de fábrica guardados por serie en `coeficientes_fabrica.json` y mostrados en el reporte. |
+| 3. Calentamiento de la lámpara | Hecho: la app pide esperar 5 min y `revisar_calentamiento` avisa si la intensidad cambia más de 5 % durante la exploración. |
+| 4. Líneas prioritarias de Ocean | Hecho, y ampliado a Ar y Xe (PR 7). 313,16 y 772,40 nm (mezclas) y el triplete de 365 nm se usan solo si la resolución los separa. |
+| 5. Cobertura en NIR | Hecho: aviso si las líneas cubren menos del 50 % del detector. |
+| 6. Condiciones | Hecho: fibra, ranura, horas de lámpara, temperatura ambiente, responsable; temperatura del detector si hay TEC. |
+| 7. Recordatorio de recalibrar | Hecho (app, informe y reporte). |
+| 8. Escritura en EEPROM | Descartado: OceanDirect 3.3 solo lee coeficientes (la escritura se quitó en la v2.0). Se siguen ingresando en OceanView, por decisión del usuario. |
+
+### Recomendaciones nuevas
+
+Vienen sobre todo de la elección de lámpara (PR 7). Con una lámpara de un solo gas la cobertura del detector baja mucho: Hg solo da líneas entre 253 y 579 nm, Ar entre 696 y ~1050 nm, Xe sobre todo en el NIR.
+
+1. **Limitar el orden de la corrección según la cobertura, no solo según el número de líneas.**
+   Hoy, con 5 líneas o más, la corrección es cúbica aunque todas estén en un tercio del
+   detector, y fuera de ese tramo una cúbica extrapolada puede mover la λ varios nm. Propuesta:
+   orden ≤ 1 si la cobertura es < 50 %, y orden ≤ 2 si es < 70 %.
+2. **Medir cuánto cambia la extrapolación.** Calcular la diferencia entre los coeficientes
+   vigentes y los recomendados en los píxeles 0 y N−1. Si supera la tolerancia en la zona sin
+   líneas, decirlo en el veredicto ("corrige el tramo medido, pero no se puede verificar fuera
+   de X–Y nm") y no recomendar grabar sin confirmación.
+3. **Mostrar, al elegir la lámpara y antes de medir, cuántas líneas útiles caen en el rango del
+   equipo y qué fracción cubren.** Si otra lámpara de la lista cubre mejor, sugerirla. Ejemplo:
+   un ST-VIS (350–810 nm) con lámpara Ar solo tiene líneas sobre 696 nm.
+4. **Comprobar que la lámpara elegida coincide con la conectada**, por ejemplo si eligió Hg y
+   aparecen líneas fuertes de Ar. *Inferencia:* hoy `fuente_equivocada` revisa contra la
+   lámpara elegida; conviene que sugiera cuál parece ser la conectada.
+5. **Temperatura del equipo sin TEC.** El ST y el SR2 no tienen TEC, así que hoy no se registra
+   la temperatura del detector. Revisar en el manual de OceanDirect que está en *Documentacion
+   inicial* si estos modelos informan la temperatura de la placa. Si no la informan, pedir la
+   temperatura ambiente como dato obligatorio, porque Ocean atribuye la deriva al ambiente.
+6. **Bajo prioridad:** permitir cargar el R² y los Δλ de la hoja de calibración de fábrica,
+   para comparar la calidad del ajuste en campo con la de fábrica.
