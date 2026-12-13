@@ -37,7 +37,7 @@ def x(valor) -> str:
     return "—" if valor is None else f"{valor:.10e}"
 
 
-def grafico_svg(espectro: dict | None, lineas: list[dict], ancho=700, alto=230) -> str:
+def grafico_svg(espectro: dict | None, lineas: list[dict], ancho=700, alto=230, zonas=()) -> str:
     if not espectro or not espectro.get("lambda_nm"):
         return ""
     lam, y = espectro["lambda_nm"], espectro["intensidad"]
@@ -56,6 +56,10 @@ def grafico_svg(espectro: dict | None, lineas: list[dict], ancho=700, alto=230) 
         partes.append(f'<line x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{m_a}" y2="{alto - m_b}" stroke="#e6e9ec"/>'
                       f'<text x="{X(v):.1f}" y="{alto - 8}" font-size="10" text-anchor="middle" fill="#555">{v:g}</text>')
         v += paso
+    for z in zonas or ():  # tramos sin líneas (extrapolación)
+        a, b = max(x0, min(x1, z["nm"][0])), max(x0, min(x1, z["nm"][1]))
+        if b > a:
+            partes.append(f'<rect x="{X(a):.1f}" y="{m_a}" width="{X(b) - X(a):.1f}" height="{alto - m_a - m_b}" fill="#eef1f4"/>')
     for l in lineas:
         color = "#888" if l["pasa"] is None else ("#1d7a46" if l["pasa"] else "#b3261e")
         partes.append(f'<line x1="{X(l["referencia_nm"]):.1f}" x2="{X(l["referencia_nm"]):.1f}" y1="{m_a}" '
@@ -65,6 +69,80 @@ def grafico_svg(espectro: dict | None, lineas: list[dict], ancho=700, alto=230) 
     partes.append(f'<line x1="{m_i}" x2="{ancho - m_d}" y1="{alto - m_b}" y2="{alto - m_b}" stroke="#888"/>')
     partes.append(f'<text x="{ancho - m_d}" y="{alto - 8}" font-size="10" text-anchor="end" fill="#555">nm</text></svg>')
     return "".join(partes)
+
+
+def _pct(v) -> str:
+    return "—" if v is None else f"{round(v * 100)} %"
+
+
+def bloque_rango(r: dict, con_cambio: bool, ancho=700) -> str:
+    """Rango total del equipo frente al tramo calibrado, y cambio de λ con los coeficientes nuevos."""
+    g = r.get("rango")
+    if not g:
+        return ""
+    e0, e1 = g["equipo_nm"]
+    cal, tol = g.get("calibrado"), r.get("tolerancia_nm")
+    con_cambio = con_cambio and bool(g.get("curva_cambio"))
+    mi, md = 44, 12
+    alto = 210 if con_cambio else 70
+    X = lambda v: mi + (v - e0) / (e1 - e0) * (ancho - mi - md)
+    p = [f'<svg viewBox="0 0 {ancho} {alto}" xmlns="http://www.w3.org/2000/svg" class="graf">',
+         '<defs><pattern id="rayas" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+         '<rect width="6" height="6" fill="#eef1f4"/><line x1="0" y1="0" x2="0" y2="6" stroke="#b8c1ca" stroke-width="2"/></pattern></defs>']
+    yb, hb = 22, 18
+    p.append(f'<rect x="{X(e0):.1f}" y="{yb}" width="{X(e1) - X(e0):.1f}" height="{hb}" fill="url(#rayas)" stroke="#888"/>')
+    if cal:
+        p.append(f'<rect x="{X(cal["nm"][0]):.1f}" y="{yb}" width="{max(2, X(cal["nm"][1]) - X(cal["nm"][0])):.1f}" '
+                 f'height="{hb}" fill="#cfe3f1" stroke="#0f3d5c"/>'
+                 f'<text x="{(X(cal["nm"][0]) + X(cal["nm"][1])) / 2:.1f}" y="{yb - 9}" font-size="10" text-anchor="middle" '
+                 f'fill="#0f3d5c">calibrado {_pct(cal["fraccion"])}</text>')
+    for l in r.get("lineas", []):
+        color = "#888" if l["pasa"] is None else ("#1d7a46" if l["pasa"] else "#b3261e")
+        p.append(f'<line x1="{X(l["referencia_nm"]):.1f}" x2="{X(l["referencia_nm"]):.1f}" y1="{yb - 6}" '
+                 f'y2="{yb + hb}" stroke="{color}" stroke-width="2"/>')
+    p.append(f'<text x="{X(e0):.1f}" y="{yb + hb + 14}" font-size="10" fill="#555">{e0:.1f}</text>'
+             f'<text x="{X(e1):.1f}" y="{yb + hb + 14}" font-size="10" text-anchor="end" fill="#555">{e1:.1f} nm</text>'
+             f'<text x="4" y="{yb + 13}" font-size="9" fill="#555">equipo</text>')
+    if con_cambio:
+        c = g["curva_cambio"]
+        y0, y1 = 80, alto - 22
+        lim = max([tol or 0.0] + [abs(v) for v in c["cambio_nm"]] + [1e-3]) * 1.15
+        Y = lambda v: (y0 + y1) / 2 - v / lim * (y1 - y0) / 2
+        for z in g["zonas_sin_lineas"]:
+            p.append(f'<rect x="{X(z["nm"][0]):.1f}" y="{y0}" width="{max(1, X(z["nm"][1]) - X(z["nm"][0])):.1f}" '
+                     f'height="{y1 - y0}" fill="url(#rayas)" opacity=".7"/>')
+        if tol:
+            p.append(f'<rect x="{mi}" y="{Y(tol):.1f}" width="{ancho - mi - md}" height="{Y(-tol) - Y(tol):.1f}" fill="#1d7a46" opacity=".08"/>'
+                     f'<line x1="{mi}" x2="{ancho - md}" y1="{Y(tol):.1f}" y2="{Y(tol):.1f}" stroke="#1d7a46" stroke-dasharray="4 3"/>'
+                     f'<line x1="{mi}" x2="{ancho - md}" y1="{Y(-tol):.1f}" y2="{Y(-tol):.1f}" stroke="#1d7a46" stroke-dasharray="4 3"/>'
+                     f'<text x="{ancho - md}" y="{Y(tol) - 3:.1f}" font-size="9" text-anchor="end" fill="#1d7a46">± tolerancia</text>')
+        puntos = " ".join(f"{X(a):.1f},{Y(b):.1f}" for a, b in zip(c["lambda_nm"], c["cambio_nm"]))
+        tope = lim / 1.15
+        p.append(f'<line x1="{mi}" x2="{ancho - md}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="#888"/>'
+                 f'<polyline points="{puntos}" fill="none" stroke="#0f3d5c" stroke-width="1.4"/>'
+                 f'<text x="{mi - 4}" y="{Y(tope) + 4:.1f}" font-size="9" text-anchor="end" fill="#555">{tope:+.2f}</text>'
+                 f'<text x="{mi - 4}" y="{Y(0) + 4:.1f}" font-size="9" text-anchor="end" fill="#555">0</text>'
+                 f'<text x="{mi - 4}" y="{Y(-tope) + 4:.1f}" font-size="9" text-anchor="end" fill="#555">{-tope:+.2f}</text>'
+                 f'<text x="{mi}" y="{y0 - 6}" font-size="10" fill="#555">Cambio de λ con los coeficientes recomendados (nm)</text>'
+                 f'<text x="{X(e0):.1f}" y="{alto - 6}" font-size="10" fill="#555">{e0:.0f}</text>'
+                 f'<text x="{X(e1):.1f}" y="{alto - 6}" font-size="10" text-anchor="end" fill="#555">{e1:.0f} nm</text>')
+    p.append("</svg>")
+    filas = [f"<tr><td>Rango del equipo</td><td>{e0:.1f}–{e1:.1f} nm</td><td>{g['n_pixeles']} píxeles</td><td>100 %</td>"
+             + ("<td>—</td>" if con_cambio else "") + "</tr>"]
+    if cal:
+        filas.append(f"<tr><td><b>Calibrado (interpolación)</b></td><td>{cal['nm'][0]:.1f}–{cal['nm'][1]:.1f} nm</td>"
+                     f"<td>{round(cal['pixel'][0])}–{round(cal['pixel'][1])} · {cal['lineas']} líneas</td><td><b>{_pct(cal['fraccion'])}</b></td>"
+                     + (f"<td>{n(g.get('cambio_max_calibrado_nm'))} (comprobado)</td>" if con_cambio else "") + "</tr>")
+    for z in g["zonas_sin_lineas"]:
+        supera = con_cambio and tol is not None and z.get("cambio_max_nm") is not None and z["cambio_max_nm"] > tol
+        estilo = ' style="color:#8a5a00;font-weight:600"' if supera else ""
+        filas.append(f"<tr{estilo}><td>Sin líneas (extrapolación)</td><td>{z['nm'][0]:.1f}–{z['nm'][1]:.1f} nm</td>"
+                     f"<td>{z['pixel'][0]}–{z['pixel'][1]}</td><td>{_pct(z['fraccion'])}</td>"
+                     + (f"<td>{n(z.get('cambio_max_nm'))} (sin comprobar{', supera la tolerancia' if supera else ''})</td>" if con_cambio else "")
+                     + "</tr>")
+    tabla = ('<table class="datos"><tr><th>Tramo</th><th>Longitud de onda</th><th>Píxeles</th><th>Del detector</th>'
+             + ("<th>Cambio máx. de λ con coef. recomendados (nm)</th>" if con_cambio else "") + "</tr>" + "".join(filas) + "</table>")
+    return '<div class="junto"><h3>Rango calibrado</h3>' + "".join(p) + tabla + "</div>"
 
 
 def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
@@ -189,7 +267,8 @@ def _bloque_resultado(titulo: str, r: dict, espectro: dict | None, inicial: bool
             f'<td><small>Líneas evaluadas</small>{sum(1 for l in r["lineas"] if l["pasa"] is not None)}</td>'
             "</tr></table>"
         )
-        partes.append(grafico_svg(espectro, r["lineas"]))
+        partes.append(grafico_svg(espectro, r["lineas"], zonas=(r.get("rango") or {}).get("zonas_sin_lineas", ())))
+        partes.append(bloque_rango(r, inicial and r.get("coeficientes_recomendados") is not None))
         partes.append(_tabla_lineas(r, inicial and r.get("coeficientes_recomendados") is not None))
     partes.append(_tabla_adquisicion(r))
     obs = [h["mensaje"] for h in r.get("hallazgos", [])] + list(r.get("avisos", []))
@@ -404,7 +483,9 @@ Se midió una lámpara {e(nombre_lampara)} en cuentas crudas, con resta de oscur
 para cada grupo de picos (cerca del nivel objetivo, sin saturar); los valores usados en cada medición están en «Parámetros de adquisición».
 El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó con la longitud de onda en aire de la base NIST Atomic Spectra Database
 (solo líneas de los elementos de esa lámpara; prioridad a las prominentes que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
-Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).</p></section>
+Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).
+El orden de la corrección depende del número de líneas y de la fracción del detector que cubren (menos de 50 %: lineal; 50–70 %: cuadrática; 70 % o más: cúbica),
+para no desviar la longitud de onda fuera del tramo con líneas. Solo el tramo calibrado (entre la primera y la última línea usada) está comprobado.</p></section>
 
 {_nota_seleccion(datos, lecturas)}
 {_antes_y_despues(lecturas)}

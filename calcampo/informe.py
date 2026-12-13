@@ -34,6 +34,16 @@ def texto_resultado(r: Resultado) -> str:
     lineas.append(f"RMS actual: {_f(r.rms_actual_nm, '{:.4f}')} nm   RMS con coeficientes nuevos: {_f(r.rms_nuevo_nm, '{:.4f}')} nm")
     if r.r2 is not None:
         lineas.append(f"Ajuste: R² = {r.r2:.8f}   error estándar: {_f(r.error_estandar_nm, '{:.4f}')} nm")
+    g = r.rango
+    if g:
+        lineas.append(f"Rango del equipo: {g['equipo_nm'][0]:.1f}–{g['equipo_nm'][1]:.1f} nm ({g['n_pixeles']} píxeles)")
+        if g["calibrado"]:
+            cal = g["calibrado"]
+            lineas.append(f"Calibrado (interpolación): {cal['nm'][0]:.1f}–{cal['nm'][1]:.1f} nm, "
+                          f"{cal['fraccion']:.0%} del detector, {cal['lineas']} líneas")
+        for z in g["zonas_sin_lineas"]:
+            cambio = "" if z["cambio_max_nm"] is None else f"; los coeficientes nuevos mueven la λ hasta {z['cambio_max_nm']:.3f} nm"
+            lineas.append(f"Sin líneas (extrapolación): {z['nm'][0]:.1f}–{z['nm'][1]:.1f} nm, {z['fraccion']:.0%} del detector{cambio}")
     lineas.append("")
     lineas.append(VEREDICTOS[r.veredicto])
     lineas.append("")

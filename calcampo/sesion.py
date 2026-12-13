@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .calibracion import Configuracion, Resultado
+from .calibracion import Configuracion, Resultado, cobertura_lamparas
 from .lineas import LAMPARAS, NOMBRES_LAMPARAS, normalizar_lampara
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from . import reporte
@@ -80,6 +80,7 @@ def resultado_a_dict(r: Resultado) -> dict:
         "hallazgos": [{"codigo": h.codigo, "gravedad": h.gravedad, "mensaje": h.mensaje} for h in r.hallazgos],
         "avisos": list(r.avisos),
         "lampara": r.lampara,
+        "rango": r.rango,
     }
 
 
@@ -186,6 +187,7 @@ class Sesion:
                 "coeficientes": [float(c) for c in info.coeficientes[:4]],
                 "saturacion": info.saturacion,
                 "avisos": list(info.avisos),
+                "lamparas_cobertura": self._cobertura_lamparas(info),
             },
             "resolucion": None if info is None else self._resolucion(info),
             "grupos": [] if not self.plan else [
@@ -369,6 +371,15 @@ class Sesion:
             "medida": self.resoluciones.get(info.numero_serie),
         }
         return datos
+
+    def _cobertura_lamparas(self, info) -> list[dict]:
+        """Qué cubre cada lámpara en este equipo (se calcula una vez por equipo y resolución)."""
+        medida = self.resoluciones.get(info.numero_serie)
+        resol = medida["fwhm_nm"] if medida else self._resolucion(info)["limite_pixeles_nm"]
+        clave = (info.numero_serie, round(float(resol), 3), tuple(float(c) for c in info.coeficientes[:4]))
+        if getattr(self, "_cache_cobertura", (None,))[0] != clave:
+            self._cache_cobertura = (clave, cobertura_lamparas(info.longitudes_onda, resol))
+        return self._cache_cobertura[1]
 
     def _registrar_resolucion(self, resultado) -> None:
         lineas = [c for c in resultado.comparaciones if c.estado == "normal"]
