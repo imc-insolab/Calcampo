@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .calibracion import Configuracion, Resultado, cobertura_lamparas
+from .calibracion import REGLAS_DECISION, Configuracion, Resultado, cobertura_lamparas
 from .lineas import LAMPARAS, NOMBRES_LAMPARAS, normalizar_lampara
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
 from . import reporte
@@ -74,6 +74,12 @@ def resultado_a_dict(r: Resultado) -> dict:
                 "snr": float(c.snr),
                 "estado": c.estado,
                 "pasa": c.pasa,
+                "u_ref_nm": c.u_ref_nm,
+                "u_rep_nm": c.u_rep_nm,
+                "u_res_nm": c.u_res_nm,
+                "repeticiones": c.repeticiones,
+                "incertidumbre_nm": _f(c.incertidumbre_nm),
+                "conformidad": c.conformidad,
             }
             for c in r.comparaciones
         ],
@@ -81,11 +87,13 @@ def resultado_a_dict(r: Resultado) -> dict:
         "avisos": list(r.avisos),
         "lampara": r.lampara,
         "rango": r.rango,
+        "incertidumbre": r.incertidumbre,
+        "regla_decision": r.regla_decision,
     }
 
 
-MENSAJE_ENCENDER = ("Encienda la lámpara de calibración, conecte la fibra y espere al menos 5 minutos a que se "
-                    "caliente y estabilice. Al pulsar «Medir lámpara» se pregunta qué lámpara es.")
+MENSAJE_ENCENDER = ("Encienda la lámpara de calibración, conecte la fibra y espere unos 5 minutos a que se "
+                    "caliente y estabilice (Ocean indica ≈ 1 minuto para la HG-1; otras lámparas Hg-Ar tardan más). Al pulsar «Medir lámpara» se pregunta qué lámpara es.")
 
 
 class Sesion:
@@ -200,6 +208,8 @@ class Sesion:
             "config": {
                 "factor_tolerancia": self.config.factor_tolerancia,
                 "resolucion_esperada_nm": self.config.resolucion_esperada_nm,
+                "regla_decision": self.config.regla_decision,
+                "reglas_decision": REGLAS_DECISION,
             },
             "adquisicion": self._adquisicion(info),
             "condiciones": self.condiciones,
@@ -366,8 +376,8 @@ class Sesion:
         dispersion = float(abs(lam[-1] - lam[0]) / max(len(lam) - 1, 1))
         datos = {
             "dispersion_nm_px": dispersion,
-            # Con ~2,5 píxeles por FWHM como mínimo (muestreo de Nyquist), sin contar la ranura.
-            "limite_pixeles_nm": 2.5 * dispersion,
+            # Ocean: la línea más fina ocupa ≈ 3,0 píxeles (ranura de 5 µm); ver fundamentos.py.
+            "limite_pixeles_nm": 3.0 * dispersion,
             "medida": self.resoluciones.get(info.numero_serie),
         }
         return datos
@@ -412,8 +422,13 @@ class Sesion:
         return bool(np.abs(diferencia).max() < 0.01)
 
     # -- acciones -------------------------------------------------------
-    def configurar(self, factor_tolerancia=None, resolucion_esperada_nm=None, condiciones=None):
+    def configurar(self, factor_tolerancia=None, resolucion_esperada_nm=None, condiciones=None,
+                   regla_decision=None):
         with self._candado:
+            if regla_decision is not None:
+                if regla_decision not in REGLAS_DECISION:
+                    raise ValueError("Regla de decisión desconocida")
+                self.config.regla_decision = regla_decision
             for clave, valor in (condiciones or {}).items():
                 if clave in ("fibra", "ranura", "responsable"):
                     self.condiciones[clave] = str(valor or "")[:80]
@@ -645,7 +660,8 @@ class Sesion:
                                     fijos=med.AJUSTES_FIJOS,
                                     correcciones_aplicadas=self._correcciones["aplicadas"],
                                     exploracion_ms=self.plan.exploracion_tiempo_us / 1000,
-                                    tiempo_total_s=round(sum(g["tiempo_us"] * g["promedios"] for g in datos["grupos"]) / 1e6, 2))
+                                    tiempo_total_s=round(sum(g["tiempo_us"] * g["promedios"] * g.get("repeticiones", 1)
+                                                               for g in datos["grupos"]) / 1e6, 2))
         # Se muestran solo los grupos con picos usados en la calibración (el tiempo total incluye todos)
         datos["grupos"] = med.grupos_usados(datos["lineas"], datos["grupos"])
         datos["condiciones"] = dict(self.condiciones, temperatura_equipo_c=self.equipo.temperatura_c())

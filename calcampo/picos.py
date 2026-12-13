@@ -30,6 +30,8 @@ class Pico:
     altura: float  # cuentas sobre la línea base
     snr: float
     estado: str = NORMAL
+    repeticiones: int = 1  # lecturas repetidas en que se midió el centro
+    desv_repeticion_pixel: float | None = None  # desviación estándar del centro entre repeticiones
 
     @property
     def confiable(self) -> bool:
@@ -40,6 +42,7 @@ def estimar_ruido(intensidades: np.ndarray) -> float:
     """Ruido (1 sigma) robusto a partir de la diferencia entre píxeles vecinos."""
     d = np.diff(intensidades)
     mad = np.median(np.abs(d - np.median(d)))
+    # 1,4826·MAD estima σ de una normal (Rousseeuw y Croux 1993); la diferencia de dos píxeles tiene σ·√2.
     return max(1.4826 * mad / np.sqrt(2), 0.5)  # ningún detector tiene menos de ~0,5 cuentas de ruido
 
 

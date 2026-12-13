@@ -22,6 +22,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import fundamentos
 from .sesion import Sesion
 
 
@@ -96,6 +97,8 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                 self.send_header("Content-Length", str(len(cuerpo)))
                 self.end_headers()
                 self.wfile.write(cuerpo)
+            elif ruta == "/fundamentos":
+                self._html(fundamentos.pagina_html())
             elif ruta == "/api/estado":
                 self._json(sesion.estado())
             elif ruta == "/reporte":
@@ -132,7 +135,7 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                     if datos.get("carpeta_reportes") is not None:
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])
                     sesion.configurar(datos.get("factor_tolerancia"), datos.get("resolucion_esperada_nm"),
-                                      datos.get("condiciones"))
+                                      datos.get("condiciones"), datos.get("regla_decision"))
                 elif ruta == "/api/guardar_reporte":
                     if datos.get("carpeta_reportes") is not None:
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])

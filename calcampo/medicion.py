@@ -21,7 +21,7 @@ usuario atenúe la luz; el análisis lo estimará desde sus flancos o lo excluir
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 
 import numpy as np
 
@@ -54,7 +54,8 @@ class ConfigMedicion:
     boxcar: int = 0  # suavizado del equipo: promedia 2n+1 píxeles (ensancha los picos)
     tiempo_manual_ms: float = 100.0  # solo en modo manual
     promedios_manual: int = 10  # solo en modo manual
-    nivel_objetivo: float = 0.70  # fracción de la escala útil para la cima del pico
+    # Ocean recomienda llevar la señal al 80–90 % de la escala (ver fundamentos.py).
+    nivel_objetivo: float = 0.85  # fracción de la escala útil para la cima del pico
     nivel_maximo: float = 0.90  # por encima de esto se considera riesgo de saturar
     nivel_minimo: float = 0.30  # por debajo, el pico se considera débil
     snr_objetivo: float = 300.0  # SNR que se busca con los promedios
@@ -65,6 +66,9 @@ class ConfigMedicion:
     factor_agrupacion: float = 1.5  # picos con tiempos dentro de este factor se miden juntos
     factor_exploracion_larga: float = 30.0  # segunda exploración, más larga, para hallar picos débiles
     snr_minimo: float = 10.0
+    # Lecturas repetidas de cada grupo: el centro de cada pico se mide en cada una y su dispersión da
+    # la repetibilidad (incertidumbre tipo A). Con N lecturas baja como 1/√N.
+    repeticiones: int = 5
 
 
 # Límites aceptados para cada parámetro editable: (mínimo, máximo, descripción, unidad)
@@ -79,8 +83,9 @@ LIMITES = {
     "factor_agrupacion": (1.0, 10, "Factor para agrupar picos", ""),
     "snr_minimo": (3, 100, "SNR mínima para detectar un pico", ""),
     "boxcar": (0, 50, "Boxcar", "píxeles"),
+    "repeticiones": (1, 20, "Repeticiones por lectura", ""),
 }
-ENTEROS = {"promedios_manual", "promedios_max", "tiempo_max_us", "boxcar"}
+ENTEROS = {"promedios_manual", "promedios_max", "tiempo_max_us", "boxcar", "repeticiones"}
 BOOLEANOS = {"correccion_oscuro_electrico", "correccion_no_linealidad"}
 
 
@@ -143,9 +148,10 @@ class Grupo:
     tiempo_us: int
     promedios: int
     pixeles_picos: list[float]  # picos que se miden en este grupo (posición aproximada)
-    lampara: np.ndarray | None = None
+    lampara: np.ndarray | None = None  # promedio de las lecturas repetidas
     oscuro: np.ndarray | None = None
     reintentos: int = 0
+    lecturas: list = field(default_factory=list)  # cada lectura repetida de la lámpara
 
     @property
     def neto(self) -> np.ndarray:
@@ -340,7 +346,8 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
         g = plan.grupos[i]
         i += 1
         if cfg.modo == MANUAL:  # el usuario fijó los parámetros: no se cambian
-            g.lampara, g.oscuro = _medir(equipo, g.tiempo_us, g.promedios), None
+            _repetir(equipo, g, _medir(equipo, g.tiempo_us, g.promedios), cfg.repeticiones)
+            g.oscuro = None
             continue
         while True:
             y = _medir(equipo, g.tiempo_us, g.promedios)
@@ -365,9 +372,36 @@ def medir_lampara(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None
                 f"El grupo medido con {g.tiempo_us / 1000:g} ms quedó saturado en {donde} después de "
                 f"{g.reintentos} reintentos: la lámpara sigue subiendo (espere a que se caliente) o llega "
                 "demasiada luz. Esos picos se estiman desde sus flancos o se descartan; repita la medición.")
-        g.lampara = y
+        _repetir(equipo, g, y, cfg.repeticiones)
         g.oscuro = None  # cualquier oscuro anterior ya no corresponde
     plan.grupos.sort(key=lambda g: g.tiempo_us)
+
+
+def _repetir(equipo: Equipo, g: Grupo, primera: np.ndarray, repeticiones: int) -> None:
+    """Completa las lecturas repetidas del grupo con sus mismos parámetros; `lampara` es el promedio."""
+    g.lecturas = [primera] + [_medir(equipo, g.tiempo_us, g.promedios) for _ in range(max(int(repeticiones), 1) - 1)]
+    g.lampara = np.mean(g.lecturas, axis=0)
+
+
+def _cima_cruda(g: Grupo) -> np.ndarray:
+    """Máximo píxel a píxel de las lecturas repetidas (para detectar saturación en cualquiera)."""
+    return np.max(g.lecturas, axis=0) if g.lecturas else g.lampara
+
+
+def _centros_repetidos(g: Grupo, pico: Pico, cfg: ConfigMedicion, saturacion: float) -> Pico:
+    """Mide el centro del pico en cada lectura repetida y guarda su dispersión."""
+    if len(g.lecturas) < 2 or pico.estado != NORMAL:
+        return replace(pico, repeticiones=max(len(g.lecturas), 1))
+    centros = []
+    for lectura in g.lecturas:
+        mascara = lectura >= 0.98 * saturacion
+        cercanos = [p for p in detectar_picos(lectura - g.oscuro, snr_minimo=cfg.snr_minimo, mascara_saturacion=mascara)
+                    if abs(p.pixel - pico.pixel) <= 1.5 and p.estado == NORMAL]
+        if cercanos:
+            centros.append(min(cercanos, key=lambda p: abs(p.pixel - pico.pixel)).pixel)
+    if len(centros) < 2:
+        return replace(pico, repeticiones=len(g.lecturas))
+    return replace(pico, repeticiones=len(centros), desv_repeticion_pixel=float(np.std(centros, ddof=1)))
 
 
 def medir_oscuro(equipo: Equipo, plan: PlanMedicion) -> None:
@@ -378,7 +412,7 @@ def medir_oscuro(equipo: Equipo, plan: PlanMedicion) -> None:
 
 def _cima_grupo(g: Grupo) -> float:
     """Cuentas máximas (lámpara, sin restar oscuro) en los picos que se miden en este grupo."""
-    return float(max(g.lampara[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos))
+    return float(max(_cima_cruda(g)[max(int(round(p)) - 3, 0): int(round(p)) + 4].max() for p in g.pixeles_picos))
 
 
 def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = None) -> Medicion:
@@ -392,7 +426,7 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
     for g in plan.grupos:
         if g.lampara is None or g.oscuro is None:
             raise RuntimeError("Faltan la medición de la lámpara o del oscuro")
-        mascara = g.lampara >= 0.98 * info.saturacion
+        mascara = _cima_cruda(g) >= 0.98 * info.saturacion
         encontrados = detectar_picos(g.neto, snr_minimo=cfg.snr_minimo, mascara_saturacion=mascara)
         tomados: list[float] = []
         for objetivo in g.pixeles_picos:
@@ -401,7 +435,7 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
                 elegido = min(cercanos, key=lambda p: abs(p.pixel - objetivo))
                 if float(elegido.pixel) in tomados:
                     continue  # dos picos previstos muy juntos resultaron ser el mismo en este grupo
-                picos.append(elegido)
+                picos.append(_centros_repetidos(g, elegido, cfg, info.saturacion))
                 tomados.append(float(elegido.pixel))
         pixeles_por_grupo.append(tomados)
     picos.sort(key=lambda p: p.pixel)
@@ -426,10 +460,11 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
             "modelo": info.modelo,
             "grupos": [
                 {"tiempo_us": g.tiempo_us, "promedios": g.promedios, "picos": len(g.pixeles_picos),
+                 "repeticiones": max(len(g.lecturas), 1),
                  "reintentos": g.reintentos,
                  "maximo_lampara": _cima_grupo(g), "saturacion": float(info.saturacion),
                  "pixeles": pixeles,
-                 "cimas": [float(g.lampara[max(int(round(p)) - 3, 0): int(round(p)) + 4].max()) for p in pixeles]}
+                 "cimas": [float(_cima_cruda(g)[max(int(round(p)) - 3, 0): int(round(p)) + 4].max()) for p in pixeles]}
                 for g, pixeles in zip(plan.grupos, pixeles_por_grupo)
             ],
         },

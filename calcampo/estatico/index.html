@@ -44,6 +44,9 @@
   .veredicto { border-radius: 10px; padding: 12px; font-weight: 700; margin-bottom: 10px; }
   .veredicto.calibrado { background: var(--ok-fondo); color: var(--ok); }
   .veredicto.fuera_de_tolerancia { background: var(--aviso-fondo); color: var(--aviso); }
+  .veredicto.calibrado_sin_margen { background: var(--aviso-fondo); color: var(--aviso); }
+  .error-inst { border: 2px solid var(--primario); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+  .error-inst b.grande { font-size: 1.2rem; }
   .veredicto.no_concluyente { background: var(--mal-fondo); color: var(--mal); }
   .hallazgo { border-left: 4px solid; padding: 6px 10px; margin: 6px 0; border-radius: 4px; font-size: .92rem; }
   .hallazgo.error { border-color: var(--mal); background: var(--mal-fondo); color: var(--texto); }
@@ -88,7 +91,7 @@
 <body>
 <header>
   <h1>Calcampo</h1>
-  <p>Verificación de la calibración en longitud de onda con lámpara de calibración (Hg-Ar, Hg, Ar o Xe)</p>
+  <p>Verificación de la calibración en longitud de onda con lámpara de calibración (Hg-Ar, Hg, Ar o Xe) · <a href="/fundamentos" target="_blank" style="color:inherit">Fundamentos técnicos y fuentes</a></p>
 </header>
 <main>
   <section id="sec-equipo">
@@ -97,6 +100,7 @@
       <p class="nota" style="margin:0 0 10px">Conecte el espectrómetro por USB al computador donde corre Calcampo (y cierre OceanView). Encienda la lámpara de calibración desde ya: necesita calentarse unos minutos. Antes de medir se pregunta qué lámpara es.</p>
       <label class="check"><input type="checkbox" id="simulado"> Usar equipo simulado (para practicar)</label>
       <button id="b-conectar">Conectar espectrómetro</button>
+      <p class="error oculto" id="error-equipo" style="margin:10px 0 0"></p>
     </div>
     <div id="equipo-con" class="oculto">
       <dl class="dato" id="equipo-datos"></dl>
@@ -111,6 +115,9 @@
           <label>Factor de tolerancia (× resolución)<input type="number" id="c-factor" step="0.05" min="0.05" max="5"></label>
           <label>Resolución esperada del equipo (nm, opcional)<input type="number" id="c-resol" step="0.01" min="0"></label>
         </div>
+        <label>Regla de decisión (conformidad)<select id="c-regla">
+          <option value="banda_guarda">Con banda de guarda: conforme si |desviación| + U ≤ tolerancia (ILAC G8)</option>
+          <option value="simple">Simple: conforme si |desviación| ≤ tolerancia; la incertidumbre solo se informa</option></select></label>
         <h3>Condiciones de la medición</h3>
         <p class="nota">Quedan registradas con el resultado: la calibración deriva con el tiempo y el ambiente.</p>
         <div class="fila" style="margin-top:8px">
@@ -217,6 +224,8 @@
     <label class="check"><input type="checkbox" id="k-oscuro"> Corrección de oscuro eléctrico</label>
     <label class="check"><input type="checkbox" id="k-linealidad"> Corrección de no linealidad</label>
     <label>Boxcar (0 = sin suavizado; n promedia 2n+1 píxeles y ensancha los picos)<input type="number" id="k-boxcar" min="0" max="50" step="1"></label>
+    <label>Repeticiones por lectura (1 a 20; recomendado 5)<input type="number" id="k-repeticiones" min="1" max="20" step="1"></label>
+    <div id="k-rep-tabla" class="nota"></div>
     <p class="nota oculto" id="k-aviso" style="color:#8a5a00;font-weight:600"></p>
     <p class="error oculto" id="k-error"></p>
     <button id="k-medir">Medir con estos ajustes</button>
@@ -258,6 +267,7 @@ let estado = null, temporizador = null, graficados = {};
 
 const VEREDICTOS = {
   calibrado: "✓ CALIBRADO: todas las líneas dentro de tolerancia",
+  calibrado_sin_margen: "CALIBRADO SIN MARGEN: dentro de tolerancia, pero la incertidumbre no permite asegurarlo",
   fuera_de_tolerancia: "Fuera de tolerancia: se recomiendan coeficientes nuevos",
   no_concluyente: "No concluyente: revise los mensajes",
 };
@@ -280,7 +290,11 @@ async function api(ruta, datos) {
 
 async function accion(ruta, datos = {}) {
   try { pintar(await api(ruta, datos)); }
-  catch (e) { $("error").textContent = e.message; $("error").classList.remove("oculto"); }
+  catch (e) {
+    // El error va junto al botón que se pulsó: el de conectar está en la sección del equipo.
+    const id = $("equipo-sin").classList.contains("oculto") ? "error" : "error-equipo";
+    $(id).textContent = e.message; $(id).classList.remove("oculto");
+  }
   vigilar();
 }
 
@@ -354,7 +368,7 @@ function pintar(e) {
     $("equipo-resol").innerHTML = med
       ? `<b>${fmt(med.fwhm_nm, 2)} nm</b> (FWHM mediana)<br><span class="nota">Medida con ${med.lineas} líneas de ${fmt(med.rango_nm[0], 0)} a ${fmt(med.rango_nm[1], 0)} nm · entre ${fmt(med.fwhm_min_nm, 2)} y ${fmt(med.fwhm_max_nm, 2)} nm según la zona · dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel</span>`
       : `<b>Por medir</b><br><span class="nota">Se determina con el ancho de las líneas de la lámpara en la primera medición. Dispersión ${fmt(res.dispersion_nm_px, 3)} nm/píxel; con este detector no puede ser mejor que ≈ ${fmt(res.limite_pixeles_nm, 2)} nm (la ranura y la fibra la empeoran).</span>`;
-    const hv = { calibrado: "Calibrado", fuera_de_tolerancia: "Fuera de tolerancia", no_concluyente: "No concluyente" };
+    const hv = { calibrado: "Calibrado", calibrado_sin_margen: "Calibrado sin margen", fuera_de_tolerancia: "Fuera de tolerancia", no_concluyente: "No concluyente" };
     $("historial").innerHTML = e.historial.length ? `<h3>Reportes anteriores de este equipo</h3>` + e.historial.map(h =>
       `<a class="hist" href="/reportes/${encodeURIComponent(h.numero_serie)}/${encodeURIComponent(h.numero_reporte)}.html" target="_blank">
         <span>${esc((h.fecha || "").replace("T", " ").slice(0, 16))}</span><span>${hv[h.veredicto] || "—"}${h.verificado ? " · verificado" : ""}</span>
@@ -363,6 +377,7 @@ function pintar(e) {
     pintarFabrica(e);
     if (document.activeElement !== $("c-factor")) $("c-factor").value = e.config.factor_tolerancia;
     if (document.activeElement !== $("c-resol")) $("c-resol").value = e.config.resolucion_esperada_nm ?? "";
+    if (document.activeElement !== $("c-regla")) $("c-regla").value = e.config.regla_decision || "banda_guarda";
     const cond = e.condiciones, campos = { "c-fibra": cond.fibra, "c-ranura": cond.ranura, "c-horas": cond.horas_lampara, "c-temp": cond.temperatura_ambiente_c, "c-resp": cond.responsable, "c-obs": cond.observaciones };
     for (const [id, v] of Object.entries(campos)) if (document.activeElement !== $(id)) $(id).value = v ?? "";
   }
@@ -376,6 +391,12 @@ function pintar(e) {
   $("lampara-elegida").textContent = nombreLampara ? `Lámpara de calibración: ${nombreLampara}` : "";
   $("error").textContent = e.error || "";
   $("error").classList.toggle("oculto", !e.error);
+  // Sin equipo, la sección de medición está oculta: el error (p. ej. «no se encontró ningún
+  // espectrómetro») se muestra debajo del botón «Conectar espectrómetro».
+  const sinEquipo = !$("equipo-sin").classList.contains("oculto");
+  const errEq = sinEquipo && e.error ? [e.mensaje, e.error].filter(Boolean).join(" ") : "";
+  $("error-equipo").textContent = errEq;
+  $("error-equipo").classList.toggle("oculto", !errEq);
 
   const pasos = { listo_lampara: 0, listo_oscuro: 1, resultado: 2 };
   let actual = pasos[e.etapa];
@@ -425,7 +446,8 @@ function pintarAdquisicion(e) {
   const a = e.adquisicion, c = a.config;
   const manual = c.modo === "manual";
   $("adq-resumen").textContent = (a.es_recomendada ? "recomendados" : "modificados")
-    + (manual ? ` · manual ${fmtG(c.tiempo_manual_ms)} ms × ${c.promedios_manual}` : " · automático");
+    + (manual ? ` · manual ${fmtG(c.tiempo_manual_ms)} ms × ${c.promedios_manual}` : " · automático")
+    + ` · ${c.repeticiones || 1} repeticiones`;
   $("a-correcciones").textContent = `Correcciones del equipo: oscuro eléctrico ${c.correccion_oscuro_electrico ? "activada" : "desactivada"}, `
     + `no linealidad ${c.correccion_no_linealidad ? "activada" : "desactivada"}, boxcar ${c.boxcar || 0}.`;
   if (a.tiempo_equipo_ms) $("a-equipo").textContent = `Este equipo admite tiempos de integración de ${fmtG(a.tiempo_equipo_ms[0])} a ${fmtG(a.tiempo_equipo_ms[1])} ms.`;
@@ -480,13 +502,16 @@ function pintarResultado(id, r, tipo, coefCambiados) {
       <div><small>R² del ajuste nuevo</small><b>${r.r2 == null ? "—" : Number(r.r2).toFixed(8)}</b></div>` : ""}
     </div>
     <svg id="graf-${tipo}" viewBox="0 0 600 260" role="img" aria-label="Espectro medido con las líneas de referencia"></svg>
+    ${htmlError(r, tipo)}
     ${htmlRango(r, tipo)}
     <h3>Desviación por línea</h3>
     <div class="tabla"><table>
-      <tr><th>Línea (nm)</th><th>Medida</th><th>Desviación</th><th>Pasa</th>${tipo === "inicial" ? "<th>Con coef. nuevos</th>" : ""}<th>Grupo</th><th>Integración</th><th></th></tr>
+      <tr><th>Línea (nm)</th><th>Medida</th><th>Desviación</th><th>U (k=2)</th><th>Pasa</th><th>Conformidad</th>${tipo === "inicial" ? "<th>Con coef. nuevos</th>" : ""}<th>Grupo</th><th>Integración</th><th></th></tr>
       ${r.lineas.map(l => `<tr>
         <td>${l.elemento} ${fmt(l.referencia_nm, 4)}</td><td>${fmt(l.medida_nm, 4)}</td><td>${fmtS(l.desviacion_nm, 4)}</td>
+        <td>${l.incertidumbre_nm == null ? "—" : "± " + fmt(l.incertidumbre_nm, 4)}</td>
         <td>${l.pasa == null ? "—" : l.pasa ? '<span class="si">sí</span>' : '<span class="no">NO</span>'}</td>
+        <td>${CONFORMIDAD[l.conformidad] || "—"}</td>
         ${tipo === "inicial" ? `<td>${fmtS(l.desviacion_nueva_nm, 4)}</td>` : ""}
         <td>${l.grupo ?? "—"}</td>
         <td>${l.tiempo_ms == null ? "—" : `${fmtG(l.tiempo_ms)} ms × ${l.promedios}`}</td>
@@ -515,6 +540,36 @@ function pintarResultado(id, r, tipo, coefCambiados) {
   $(id).innerHTML = h;
   $(id).querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => copiar(b));
   if (r.lineas && r.lineas.length) dibujar(tipo, r);
+}
+
+const CONFORMIDAD = { conforme: '<span class="si">conforme</span>', sin_margen: '<span style="color:var(--aviso);font-weight:700">sin margen</span>', no_conforme: '<span class="no">no conforme</span>' };
+// Error del instrumento e incertidumbre (GUM), válidos solo en el tramo con líneas.
+function htmlError(r, tipo) {
+  const inc = r.incertidumbre; if (!inc) return "";
+  const v = inc.valido_nm, g = r.rango || {};
+  const fuera = (g.zonas_sin_lineas || []).map(z => `${fmt(z.nm[0], 1)}–${fmt(z.nm[1], 1)} nm`).join(" y ");
+  const titulo = tipo === "verificacion" ? "Error del instrumento (verificado con los coeficientes grabados)" : "Error del instrumento con los coeficientes que trae";
+  const reglas = (estado && estado.config.reglas_decision) || {};
+  let h = `<div class="error-inst"><small>${titulo}</small><br>
+    <b class="grande">${fmt(inc.error_nm, 3)} nm</b> · incertidumbre <b class="grande">U = ${fmt(inc.incertidumbre_nm, 3)} nm</b> (k = ${inc.k}, ≈ 95 %)<br>
+    <span class="nota">Válido entre <b>${v ? fmt(v[0], 1) + " y " + fmt(v[1], 1) + " nm" : "—"}</b> (tramo con líneas).${fuera ? ` Fuera de ese tramo (${fuera}): <b>no determinado</b>.` : ""}</span>`;
+  if (tipo === "inicial" && inc.error_previsto_nm != null)
+    h += `<br><span class="nota">Previsto con los coeficientes recomendados: ${fmt(inc.error_previsto_nm, 3)} nm (no verificado: grábelos y haga la lectura de verificación).</span>`;
+  h += `<br><span class="nota">Regla de decisión: ${esc(reglas[r.regla_decision] || r.regla_decision || "")}.</span></div>`;
+  h += `<details><summary>Presupuesto de incertidumbre (${inc.repeticiones} repeticiones)</summary>
+    <div class="tabla"><table><tr><th>Componente</th><th>u (1σ, nm)</th><th>Tipo</th></tr>
+      <tr><td>Valor de referencia de la línea (NIST)</td><td>${fmt(inc.u_ref_nm, 4)}</td><td>B</td></tr>
+      <tr><td>Repetibilidad del centro (${inc.repeticiones} lecturas)</td><td>${fmt(inc.u_rep_nm, 4)}</td><td>A</td></tr>
+      <tr><td>Polinomio e interpolación entre líneas</td><td>${fmt(inc.u_modelo_nm, 4)}</td><td>A</td></tr>
+      <tr><td>Muestreo del detector</td><td>${fmt(inc.u_res_nm, 4)}</td><td>B</td></tr>
+      <tr><td><b>Combinada</b> (línea más desfavorable)</td><td><b>${fmt(inc.u_combinada_nm, 4)}</b></td><td></td></tr>
+      <tr><td><b>Expandida U</b> (k = ${inc.k})</td><td><b>${fmt(inc.incertidumbre_nm, 4)}</b></td><td></td></tr></table></div>
+    <p class="nota">Medianas de las líneas usadas; la U del instrumento usa la línea más desfavorable. Polinomio: ${esc(inc.metodo_modelo)}. Método: GUM (JCGM 100:2008).</p>
+    <h3>Mejora según el número de repeticiones</h3>
+    <div class="tabla"><table><tr><th>Repeticiones</th><th>u repetibilidad (nm)</th><th>U (k=2, nm)</th><th>Tiempo de lectura</th></tr>
+      ${inc.tabla_repeticiones.map(t => `<tr${t.repeticiones === inc.repeticiones ? ' style="font-weight:700;background:var(--primario-claro)"' : ""}><td>${t.repeticiones}</td><td>${fmt(t.u_rep_nm, 4)} (${Math.round(t.factor * 100)} %)</td><td>${fmt(t.incertidumbre_nm, 4)}</td><td>${t.tiempo_s == null ? "—" : fmtG(t.tiempo_s) + " s"}</td></tr>`).join("")}</table></div>
+    <p class="nota">La repetibilidad baja como 1/√N; la U deja de mejorar cuando dominan las demás fuentes. El número de repeticiones se elige al pulsar «Medir lámpara».</p></details>`;
+  return h;
 }
 
 // Rango total del equipo frente al tramo calibrado (con líneas: interpolación) y, con
@@ -626,6 +681,7 @@ $("b-conectar").onclick = () => accion("/api/conectar", { simulado: $("simulado"
 $("b-config").onclick = () => accion("/api/configurar", {
   factor_tolerancia: parseFloat($("c-factor").value) || null,
   resolucion_esperada_nm: $("c-resol").value === "" ? 0 : parseFloat($("c-resol").value),
+  regla_decision: $("c-regla").value,
   condiciones: { fibra: $("c-fibra").value, ranura: $("c-ranura").value,
                  horas_lampara: $("c-horas").value, temperatura_ambiente_c: $("c-temp").value,
                  responsable: $("c-resp").value, observaciones: $("c-obs").value },
@@ -690,7 +746,7 @@ $("dlg-ver").onclick = async () => {
   }
 };
 // Antes de cada medición se pregunta por las correcciones del equipo.
-const NOMBRES_CORR = { correccion_oscuro_electrico: "oscuro eléctrico", correccion_no_linealidad: "no linealidad", boxcar: "boxcar" };
+const NOMBRES_CORR = { correccion_oscuro_electrico: "oscuro eléctrico", correccion_no_linealidad: "no linealidad", boxcar: "boxcar", repeticiones: "repeticiones" };
 function preguntarCorrecciones(e) {
   // La lámpara: sin elegir en la primera lectura (el usuario debe indicarla); luego, la ya elegida.
   const elegida = e.lampara || e.lampara_inicial || "";
@@ -709,6 +765,8 @@ function preguntarCorrecciones(e) {
   $("k-oscuro").checked = !!c.correccion_oscuro_electrico;
   $("k-linealidad").checked = !!c.correccion_no_linealidad;
   $("k-boxcar").value = c.boxcar || 0;
+  $("k-repeticiones").value = c.repeticiones || 5;
+  pintarTablaRepeticiones();
   $("k-error").classList.add("oculto");
   revisarCorrecciones();
   $("dlg-antes").classList.remove("oculto");
@@ -732,7 +790,8 @@ function revisarLampara() {
 }
 function correccionesElegidas() {
   return { correccion_oscuro_electrico: $("k-oscuro").checked, correccion_no_linealidad: $("k-linealidad").checked,
-           boxcar: $("k-boxcar").value === "" ? 0 : parseInt($("k-boxcar").value, 10) };
+           boxcar: $("k-boxcar").value === "" ? 0 : parseInt($("k-boxcar").value, 10),
+           repeticiones: $("k-repeticiones").value === "" ? 5 : parseInt($("k-repeticiones").value, 10) };
 }
 function revisarCorrecciones() {
   // En una lectura posterior conviene repetir los ajustes de la primera, para comparar antes y después.
@@ -746,12 +805,34 @@ function revisarCorrecciones() {
     : "";
   aviso.classList.toggle("oculto", !distintas.length);
 }
-["k-oscuro", "k-linealidad", "k-boxcar"].forEach(id => $(id).addEventListener("input", revisarCorrecciones));
+["k-oscuro", "k-linealidad", "k-boxcar", "k-repeticiones"].forEach(id => $(id).addEventListener("input", revisarCorrecciones));
+$("k-repeticiones").addEventListener("input", pintarTablaRepeticiones);
+// Mejora estadística según el número de repeticiones: la repetibilidad baja como 1/√N.
+// Si ya hay una medición, se muestra además la U estimada y el tiempo para cada N.
+function pintarTablaRepeticiones() {
+  const n = Math.max(1, Math.min(20, parseInt($("k-repeticiones").value, 10) || 1));
+  const ult = estado && (estado.resultados.verificacion || estado.resultados.inicial);
+  const inc = ult && ult.incertidumbre;
+  const filas = (inc ? inc.tabla_repeticiones.map(t => t.repeticiones) : [1, 2, 3, 5, 10, 20]);
+  if (!filas.includes(n)) { filas.push(n); filas.sort((a, b) => a - b); }
+  const conU = inc && inc.tabla_repeticiones.length;
+  const extrap = m => {  // U y tiempo para m repeticiones a partir de la última medición
+    if (!conU) return null;
+    const t1 = inc.tabla_repeticiones[0], u1 = t1.u_rep_nm, otras2 = Math.max((t1.incertidumbre_nm / inc.k) ** 2 - u1 ** 2, 0);
+    return { U: inc.k * Math.sqrt(u1 * u1 / m + otras2), t: t1.tiempo_s == null ? null : t1.tiempo_s * m };
+  };
+  $("k-rep-tabla").innerHTML = `<div class="tabla"><table><tr><th>N</th><th>Repetibilidad</th>${conU ? "<th>U (k=2)</th><th>Tiempo</th>" : ""}</tr>
+    ${filas.map(m => { const x = extrap(m); return `<tr${m === n ? ' style="font-weight:700;background:var(--primario-claro)"' : ""}>
+      <td>${m}</td><td>${Math.round(100 / Math.sqrt(m))} %</td>
+      ${conU ? `<td>${fmt(x.U, 4)} nm</td><td>${x.t == null ? "—" : fmtG(x.t) + " s"}</td>` : ""}</tr>`; }).join("")}</table></div>
+    <span>Repetibilidad: % de la de una sola lectura; baja como 1/√N.${conU ? " U y tiempos estimados con la última medición: la U deja de mejorar cuando dominan las otras fuentes (polinomio, muestreo, referencia)." : " Después de la primera medición se muestran también la U y el tiempo estimados para cada N."}</span>`;
+}
 $("k-cancelar").onclick = () => $("dlg-antes").classList.add("oculto");
 $("k-reco").onclick = () => {
   const r = estado.adquisicion.recomendada;
   $("k-oscuro").checked = !!r.correccion_oscuro_electrico; $("k-linealidad").checked = !!r.correccion_no_linealidad;
-  $("k-boxcar").value = r.boxcar || 0; revisarCorrecciones();
+  $("k-boxcar").value = r.boxcar || 0; $("k-repeticiones").value = r.repeticiones || 5;
+  pintarTablaRepeticiones(); revisarCorrecciones();
 };
 $("k-medir").onclick = async () => {
   try {
