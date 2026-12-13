@@ -66,6 +66,7 @@ def grafico_svg(espectro: dict | None, lineas: list[dict], ancho=700, alto=230) 
 
 
 def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
+    con_tiempo = any(l.get("tiempo_ms") is not None for l in r["lineas"])  # reportes anteriores no lo tienen
     filas = []
     for l in r["lineas"]:
         pasa = "—" if l["pasa"] is None else ('<b class="ok">Sí</b>' if l["pasa"] else '<b class="mal">No</b>')
@@ -73,11 +74,16 @@ def _tabla_lineas(r: dict, con_nuevos: bool) -> str:
             f"<tr><td>{e(l['elemento'])}</td><td>{n(l['referencia_nm'], 4)}</td><td>{n(l['medida_nm'], 4)}</td>"
             f"<td>{n(l['desviacion_nm'], 4, True)}</td><td>{pasa}</td>"
             + (f"<td>{n(l['desviacion_nueva_nm'], 4, True)}</td>" if con_nuevos else "")
-            + f"<td>{n(l['fwhm_nm'], 2)}</td><td>{e(ESTADOS.get(l['estado'], ''))}</td></tr>"
+            + f"<td>{n(l['fwhm_nm'], 2)}</td>"
+            + ((f"<td>{l['tiempo_ms']:g}</td><td>{l['promedios']}</td>" if l.get("tiempo_ms") is not None
+                else "<td>—</td><td>—</td>") if con_tiempo else "")
+            + f"<td>{e(ESTADOS.get(l['estado'], ''))}</td></tr>"
         )
     cab = ("<tr><th>Elem.</th><th>λ referencia NIST (nm)</th><th>λ medida (nm)</th><th>Desviación (nm)</th>"
            "<th>Pasa</th>" + ("<th>Desv. con coef. recomendados</th>" if con_nuevos else "")
-           + "<th>FWHM (nm)</th><th>Nota</th></tr>")
+           + "<th>FWHM (nm)</th>"
+           + ("<th>Tiempo de integración (ms)</th><th>Promedios</th>" if con_tiempo else "")
+           + "<th>Nota</th></tr>")
     return f'<table class="datos">{cab}{"".join(filas)}</table>'
 
 

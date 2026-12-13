@@ -361,15 +361,20 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
     avisos = list(plan.avisos) + list(info.avisos)
     hallazgos = list(plan.hallazgos)
     picos: list[Pico] = []
+    pixeles_por_grupo: list[list[float]] = []  # centro de cada pico tomado de cada grupo
     for g in plan.grupos:
         if g.lampara is None or g.oscuro is None:
             raise RuntimeError("Faltan la medición de la lámpara o del oscuro")
         mascara = g.lampara >= 0.98 * info.saturacion
         encontrados = detectar_picos(g.neto, snr_minimo=cfg.snr_minimo, mascara_saturacion=mascara)
+        tomados: list[float] = []
         for objetivo in g.pixeles_picos:
             cercanos = [p for p in encontrados if abs(p.pixel - objetivo) <= 3]
             if cercanos:
-                picos.append(min(cercanos, key=lambda p: abs(p.pixel - objetivo)))
+                elegido = min(cercanos, key=lambda p: abs(p.pixel - objetivo))
+                picos.append(elegido)
+                tomados.append(float(elegido.pixel))
+        pixeles_por_grupo.append(tomados)
     picos.sort(key=lambda p: p.pixel)
 
     referencia = min(plan.grupos, key=lambda g: g.tiempo_us)
@@ -393,12 +398,22 @@ def combinar(equipo: Equipo, plan: PlanMedicion, cfg: ConfigMedicion | None = No
             "grupos": [
                 {"tiempo_us": g.tiempo_us, "promedios": g.promedios, "picos": len(g.pixeles_picos),
                  "reintentos": g.reintentos,
-                 "maximo_lampara": _cima_grupo(g), "saturacion": float(info.saturacion)}
-                for g in plan.grupos
+                 "maximo_lampara": _cima_grupo(g), "saturacion": float(info.saturacion),
+                 "pixeles": pixeles}
+                for g, pixeles in zip(plan.grupos, pixeles_por_grupo)
             ],
         },
     )
     return Medicion(espectro, picos, plan.grupos, avisos, hallazgos)
+
+
+def parametros_por_linea(lineas: list[dict], grupos: list[dict]) -> None:
+    """Agrega a cada línea el tiempo de integración, los promedios y el grupo con que se midió su pico."""
+    for l in lineas:
+        for i, g in enumerate(grupos, 1):
+            if any(abs(l["pixel"] - p) < 1e-6 for p in g.get("pixeles", [])):
+                l["grupo"], l["tiempo_ms"], l["promedios"] = i, g["tiempo_us"] / 1000, g["promedios"]
+                break
 
 
 def analizar_medicion(medicion: Medicion, config=None):

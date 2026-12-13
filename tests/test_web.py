@@ -58,6 +58,11 @@ def test_flujo_completo_con_verificacion(servidor):
     ini = e["resultados"]["inicial"]
     assert ini["veredicto"] in ("calibrado", "fuera_de_tolerancia")
     assert ini["coeficientes_recomendados"] and len(ini["lineas"]) > 10
+    # Cada línea indica el tiempo de integración y los promedios con que se midió su pico
+    for l in ini["lineas"]:
+        g = ini["grupos"][l["grupo"] - 1]
+        assert l["tiempo_ms"] == g["tiempo_us"] / 1000 and l["promedios"] == g["promedios"]
+    assert len({l["tiempo_ms"] for l in ini["lineas"]}) >= 2  # líneas fuertes y débiles: tiempos distintos
     esp = llamar(base, "/api/espectro/inicial")
     assert len(esp["lambda_nm"]) == len(esp["intensidad"]) > 100
 
@@ -141,6 +146,7 @@ def test_reporte(servidor, tmp_path):
     assert e["reporte_pendiente"] and e["ultimo_reporte"] is None and not list(tmp_path.rglob("*.html"))
     html = urllib.request.urlopen(base + "/reporte").read().decode()  # la vista previa tampoco guarda
     assert "Reporte de verificación de calibración" in html and "Técnico de prueba" in html and "<svg" in html
+    assert "<th>Tiempo de integración (ms)</th><th>Promedios</th><th>Nota</th>" in html
     assert not list(tmp_path.rglob("*.html"))
     e = llamar(base, "/api/guardar_reporte", {"condiciones": {"responsable": "Otra persona", "observaciones": "Sin novedad"}})
     guardado = tmp_path / "SIM0001" / f"{numero}.html"
