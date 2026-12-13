@@ -97,6 +97,7 @@
       <p class="nota" style="margin:0 0 10px">Conecte el espectrómetro por USB al computador donde corre Calcampo (y cierre OceanView). Encienda la lámpara de calibración desde ya: necesita calentarse unos minutos. Antes de medir se pregunta qué lámpara es.</p>
       <label class="check"><input type="checkbox" id="simulado"> Usar equipo simulado (para practicar)</label>
       <button id="b-conectar">Conectar espectrómetro</button>
+      <p class="error oculto" id="error-equipo" style="margin:10px 0 0"></p>
     </div>
     <div id="equipo-con" class="oculto">
       <dl class="dato" id="equipo-datos"></dl>
@@ -280,7 +281,11 @@ async function api(ruta, datos) {
 
 async function accion(ruta, datos = {}) {
   try { pintar(await api(ruta, datos)); }
-  catch (e) { $("error").textContent = e.message; $("error").classList.remove("oculto"); }
+  catch (e) {
+    // El error va junto al botón que se pulsó: el de conectar está en la sección del equipo.
+    const id = $("equipo-sin").classList.contains("oculto") ? "error" : "error-equipo";
+    $(id).textContent = e.message; $(id).classList.remove("oculto");
+  }
   vigilar();
 }
 
@@ -376,6 +381,12 @@ function pintar(e) {
   $("lampara-elegida").textContent = nombreLampara ? `Lámpara de calibración: ${nombreLampara}` : "";
   $("error").textContent = e.error || "";
   $("error").classList.toggle("oculto", !e.error);
+  // Sin equipo, la sección de medición está oculta: el error (p. ej. «no se encontró ningún
+  // espectrómetro») se muestra debajo del botón «Conectar espectrómetro».
+  const sinEquipo = !$("equipo-sin").classList.contains("oculto");
+  const errEq = sinEquipo && e.error ? [e.mensaje, e.error].filter(Boolean).join(" ") : "";
+  $("error-equipo").textContent = errEq;
+  $("error-equipo").classList.toggle("oculto", !errEq);
 
   const pasos = { listo_lampara: 0, listo_oscuro: 1, resultado: 2 };
   let actual = pasos[e.etapa];
