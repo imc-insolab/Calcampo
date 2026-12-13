@@ -602,6 +602,7 @@ class Sesion:
         datos = resultado_a_dict(resultado)
         datos["fecha"] = datetime.now().isoformat(timespec="seconds")
         datos["grupos"] = medicion.espectro.metadatos["grupos"]
+        med.parametros_por_linea(datos["lineas"], datos["grupos"])
         reco = med.config_a_dict(med.recomendada(self.equipo.info))
         usada = med.config_a_dict(self._config_plan)
         datos["adquisicion"] = dict(config=usada, recomendada=reco, es_recomendada=usada == reco,
