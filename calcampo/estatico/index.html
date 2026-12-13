@@ -394,7 +394,7 @@ function pintar(e) {
   // Sin equipo, la sección de medición está oculta: el error (p. ej. «no se encontró ningún
   // espectrómetro») se muestra debajo del botón «Conectar espectrómetro».
   const sinEquipo = !$("equipo-sin").classList.contains("oculto");
-  const errEq = sinEquipo && e.error ? [e.mensaje, e.error].filter(Boolean).join(" ") : "";
+  const errEq = sinEquipo && e.error ? e.error : "";
   $("error-equipo").textContent = errEq;
   $("error-equipo").classList.toggle("oculto", !errEq);
 

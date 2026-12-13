@@ -342,3 +342,17 @@ def test_fundamentos_documentados():
         assert all(c in fundamentos.FUENTES for c in f.fuentes)
         assert f.tipo == "criterio" or f.tipo == "matematica" or f.fuentes, f.tema
     assert "Fundamentos técnicos" in fundamentos.pagina_html()
+
+
+def test_error_de_conexion_simple(monkeypatch):
+    from calcampo import sesion as modulo
+
+    def falla(*a, **k):
+        raise RuntimeError("detalle interno del SDK")
+
+    monkeypatch.setattr(modulo, "EquipoOceanDirect", falla)
+    s = modulo.Sesion(carpeta_reportes=None)
+    s.conectar(simulado=False)
+    e = s.estado()
+    assert e["error"] == "No se detecta el espectrómetro."
+    assert "SDK" not in e["mensaje"] + e["error"]
