@@ -146,7 +146,7 @@ def test_reporte(servidor, tmp_path):
     assert e["reporte_pendiente"] and e["ultimo_reporte"] is None and not list(tmp_path.rglob("*.html"))
     html = urllib.request.urlopen(base + "/reporte").read().decode()  # la vista previa tampoco guarda
     assert "Reporte de verificación de calibración" in html and "Técnico de prueba" in html and "<svg" in html
-    assert "<th>Tiempo de integración (ms)</th><th>Promedios</th><th>Nota</th>" in html
+    assert "<th>Grupo</th><th>Tiempo de integración (ms)</th><th>Promedios</th><th>Nota</th>" in html
     assert not list(tmp_path.rglob("*.html"))
     e = llamar(base, "/api/guardar_reporte", {"condiciones": {"responsable": "Otra persona", "observaciones": "Sin novedad"}})
     guardado = tmp_path / "SIM0001" / f"{numero}.html"
