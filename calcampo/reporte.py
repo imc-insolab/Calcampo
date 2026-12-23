@@ -12,7 +12,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from .fundamentos import tabla_html as tabla_fundamentos
+from .ficha import FUERA_DE_USO, dictamen
+from .fundamentos import GUIA_OCEAN, tabla_html as tabla_fundamentos
 from .lineas import LAMPARA_POR_DEFECTO, NOMBRES_LAMPARAS
 
 VEREDICTOS = {
@@ -445,6 +446,104 @@ def _antes_y_despues(lecturas: list[dict]) -> str:
     return "".join(partes)
 
 
+def _tabla_datos(filas) -> str:
+    return '<table class="equipo">' + "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in filas) + "</table>"
+
+
+def _parrafo(texto) -> str:
+    return e(texto).replace("\n", "<br>")
+
+
+def _encabezado_sgc(datos: dict) -> str:
+    f = datos.get("formato")
+    if not f:  # reportes anteriores al encabezado del SGC
+        return ""
+    logo = f'<img src="{e(f["logo"])}" alt="Logo">' if f.get("logo") else ""
+    return (f'<table class="sgc"><tr><td class="logo">{logo}</td><td class="nombre">Reporte de calibración</td>'
+            f'<td class="ctrl">Código: <b>{e(f.get("codigo") or "—")}</b><br>Versión: {e(f.get("version") or "—")}'
+            f'<br>Fecha: {e(f.get("fecha") or "—")}</td></tr></table>')
+
+
+def _bloque_cliente(datos: dict) -> str:
+    i = datos.get("informe")
+    if not i:
+        return ""
+    return '<section class="junto"><h2>Cliente</h2>' + _tabla_datos([
+        ("Empresa", i.get("cliente") or "—"), ("Sede", i.get("sede") or "—"), ("Ciudad", i.get("ciudad") or "—"),
+        ("Informe de servicio", i.get("numero_informe") or "—"),
+        ("Certificado", i.get("numero_certificado") or "—")]) + "</section>"
+
+
+def _alcance(r: dict) -> str:
+    """A qué se refiere el dictamen: solo a la longitud de onda, en el tramo con líneas."""
+    v = (r.get("incertidumbre") or {}).get("valido_nm")
+    if not v or r.get("tolerancia_nm") is None:
+        return ""
+    return (f'<p class="peq">El dictamen se refiere solo a la longitud de onda, entre {v[0]:.1f} y {v[1]:.1f} nm '
+            f'(tramo con líneas), con una tolerancia de ± {n(r["tolerancia_nm"])} nm.</p>')
+
+
+def _incumplimientos(lecturas: list[dict]) -> list[str]:
+    """Lo que las propias lecturas muestran que no se cumplió."""
+    salida = []
+    for l in lecturas:
+        r = l["resultado"]
+        evaluadas = [x for x in r.get("lineas", []) if x["pasa"] is not None]
+        fuera = [x for x in evaluadas if not x["pasa"]]
+        sin_margen = [x for x in evaluadas if x["pasa"] and x.get("conformidad") == "sin_margen"]
+        if fuera:
+            peor = max(fuera, key=lambda x: abs(x["desviacion_nm"]))
+            salida.append(f"Lectura {l['n']}: {len(fuera)} de {len(evaluadas)} líneas superan la tolerancia de "
+                          f"± {n(r.get('tolerancia_nm'))} nm; la mayor desviación es {n(peor['desviacion_nm'], 3, True)} nm "
+                          f"en {n(peor['referencia_nm'], 2)} nm.")
+        if sin_margen and r.get("veredicto") != "calibrado":
+            salida.append(f"Lectura {l['n']}: {len(sin_margen)} de {len(evaluadas)} líneas están dentro de la tolerancia, "
+                          "pero sin margen para la incertidumbre.")
+        if r.get("veredicto") == "no_concluyente":
+            salida.append(f"Lectura {l['n']}: la medición no fue concluyente.")
+    return salida
+
+
+def _bloque_desviaciones(datos: dict, lecturas: list[dict]) -> str:
+    i = datos.get("informe")
+    if not i:
+        return ""
+    detectado = _incumplimientos(lecturas)
+    no_cumplio = "".join(f"<div>{e(t)}</div>" for t in detectado)
+    if i.get("incumplimiento"):
+        no_cumplio += f"<div>{_parrafo(i['incumplimiento'])}</div>"
+    acciones = _parrafo(i.get("acciones")) or ("Sin indicar" if no_cumplio else "—")
+    return ('<section class="junto"><h2>Desviaciones</h2><table class="equipo">'
+            f"<tr><th>Qué no se cumplió</th><td>{no_cumplio or 'Ninguna desviación registrada'}</td></tr>"
+            f"<tr><th>Qué se hizo</th><td>{acciones}</td></tr>"
+            f"<tr><th>¿El equipo quedó fuera de uso?</th><td>{e(FUERA_DE_USO.get(i.get('fuera_de_uso') or '', '—'))}</td></tr>"
+            "</table></section>")
+
+
+def _bloque_paquete(datos: dict) -> str:
+    """Datos que solo van con «Paquete completo»."""
+    p = datos.get("paquete")
+    if not p:
+        return ""
+    firmware = "—"
+    if p.get("firmware"):
+        firmware = f"{p['firmware']} ({'leído del equipo' if p.get('firmware_leido') else 'indicado por el técnico'})"
+    filas = [("Firmware del espectrómetro", firmware), ("Código interno del equipo", p.get("codigo_interno") or "—")]
+    for l in p.get("lamparas", []):
+        filas.append((f"Lámpara {l['lampara']}", f"Modelo {l.get('modelo') or '—'} · número de serie {l.get('serie') or '—'}"))
+    partes = ['<section class="junto"><h2>Información adicional del equipo</h2>', _tabla_datos(filas)]
+    if p.get("anexos"):
+        partes.append("<h3>Espectros originales (archivos anexos)</h3><p class=\"peq\">Cuentas tal como las entregó el equipo, "
+                      "con la lámpara y el oscuro por separado, sin restar ni normalizar. Se entregan junto con este reporte.</p>"
+                      '<table class="datos"><tr><th>Archivo</th><th>Lectura</th><th>Fuente</th><th>Correcciones del equipo</th></tr>')
+        for a in p["anexos"]:
+            correcciones = ", ".join(a.get("correcciones") or []) or "ninguna"
+            partes.append(f'<tr><td class="archivo">{e(a["archivo"])}<br><small>SHA-256: {e(a["sha256"])}</small></td>'
+                          f'<td>{a["lectura"]}</td><td>{e(a["fuente"])}</td><td>{e(correcciones)}</td></tr>')
+        partes.append("</table>")
+    return "".join(partes) + "</section>"
+
+
 def generar_html(datos: dict) -> str:
     eq = datos["equipo"]
     lecturas = _lecturas(datos)
@@ -455,6 +554,9 @@ def generar_html(datos: dict) -> str:
     final = ver or ini
     rotulo, frase, clase = VEREDICTOS.get(final["veredicto"], ("—", "", "nc")) if final else ("SIN MEDICIÓN", "", "nc")
     numero = datos.get("numero_reporte") or ""
+    dic, frase_dic, clase_dic = dictamen(final["veredicto"] if final else None)
+    version = (final or {}).get("version_calcampo") or datos.get("version_calcampo") or "no registrada"
+    informe = datos.get("informe") or {}
 
     coef = ""
     if ini:
@@ -504,7 +606,6 @@ def generar_html(datos: dict) -> str:
         ("Horas de la lámpara", n(cond.get("horas_lampara"), 0) if cond.get("horas_lampara") is not None else "—"),
         ("Temperatura ambiente", f'{n(cond.get("temperatura_ambiente_c"), 1)} °C' if cond.get("temperatura_ambiente_c") is not None else "—"),
     ]
-    tabla_eq = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in filas_eq)
 
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -514,12 +615,17 @@ def generar_html(datos: dict) -> str:
   body {{ font: 11pt/1.4 system-ui, "Segoe UI", Roboto, Arial, sans-serif; color: #1b2530; margin: 0 auto; max-width: 820px; padding: 16px; }}
   h1 {{ font-size: 17pt; margin: 0; }} h2 {{ font-size: 12.5pt; margin: 18px 0 6px; border-bottom: 1.5px solid #0f3d5c; padding-bottom: 3px; color: #0f3d5c; }}
   h3 {{ font-size: 11pt; margin: 10px 0 4px; }}
+  .sgc {{ margin-bottom: 14px; table-layout: fixed; }} .sgc td {{ border: 1px solid #0f3d5c; padding: 6px 10px; vertical-align: middle; }}
+  .sgc .logo {{ width: 26%; text-align: center; }} .sgc .logo img {{ max-width: 100%; max-height: 60px; }}
+  .sgc .nombre {{ text-align: center; font-weight: 600; font-size: 12pt; }} .sgc .ctrl {{ width: 28%; font-size: 9.5pt; }}
+  .dictamen {{ font-size: 18pt; font-weight: 700; padding: 10px 12px; }} .dictamen small {{ display: block; font-size: 10pt; font-weight: 400; }}
+  .archivo {{ word-break: break-all; }} .archivo small {{ color: #555; font-size: 7.5pt; }}
   .cab {{ display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; border-bottom: 3px solid #0f3d5c; padding-bottom: 8px; }}
   .cab .der {{ text-align: right; font-size: 9.5pt; color: #444; }}
   table {{ border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }}
   .datos th, .datos td {{ border: 1px solid #cfd6dc; padding: 3px 6px; font-size: 9.5pt; text-align: right; }}
   .datos th {{ background: #eef2f5; font-weight: 600; }} .datos td:first-child, .datos th:first-child {{ text-align: left; }}
-  .equipo th {{ text-align: left; width: 34%; color: #555; font-weight: 500; padding: 2px 6px; }} .equipo td {{ padding: 2px 6px; }}
+  .equipo th {{ text-align: left; width: 34%; color: #555; font-weight: 500; padding: 2px 6px; }} .equipo td {{ padding: 2px 6px; }} .equipo th, .equipo td {{ vertical-align: top; }}
   .resumen td {{ border: 1px solid #cfd6dc; padding: 5px 8px; font-weight: 600; }} .resumen small {{ display: block; font-weight: 400; color: #555; font-size: 8.5pt; }}
   .veredicto {{ padding: 8px 10px; border-radius: 6px; margin: 6px 0; }}
   .veredicto.ok {{ background: #e4f4ea; color: #1d7a46; }} .veredicto.mal {{ background: #fff3d6; color: #8a5a00; }} .veredicto.nc {{ background: #fbe9e7; color: #b3261e; }}
@@ -535,6 +641,7 @@ def generar_html(datos: dict) -> str:
 table.fundamentos{{border-collapse:collapse;width:100%;font-size:9.5px}} .fundamentos td,.fundamentos th{{border:1px solid #ccd;padding:3px;vertical-align:top}} .fundamentos .fuente{{color:#556;margin-top:2px}} .fundamentos a{{color:inherit}}
 </style></head><body>
 <div class="barra"><button onclick="window.print()">Imprimir o guardar PDF</button></div>
+{_encabezado_sgc(datos)}
 <div class="cab">
   <div><h1>Reporte de verificación de calibración en longitud de onda</h1>
   <div class="peq">Espectrómetro con lámpara de calibración {e(lampara)} · Calcampo</div></div>
@@ -542,23 +649,31 @@ table.fundamentos{{border-collapse:collapse;width:100%;font-size:9.5px}} .fundam
 </div>
 
 {'<div class="veredicto nc"><b>EQUIPO SIMULADO</b> · Reporte de práctica, sin valor de calibración.</div>' if datos.get("simulado") else ""}
+{_bloque_cliente(datos)}
 <section class="junto"><h2>Resultado</h2>
+<div class="veredicto {clase_dic} dictamen">{dic}<small>{e(frase_dic)}</small></div>
 <div class="veredicto {clase} grande"><b>{rotulo}</b> · {e(frase)}</div>
-<p class="peq">{"Resultado de la última lectura, después del cambio de coeficientes." if ver else "Resultado de la medición inicial (todavía sin cambio de coeficientes)."}</p></section>
+<p class="peq">{"Resultado de la última lectura, después del cambio de coeficientes." if ver else "Resultado de la medición inicial (todavía sin cambio de coeficientes)."}</p>
+{_alcance(final or {})}
+{_tabla_datos([("Próxima calibración recomendada", informe.get("proxima_calibracion") or "Sin indicar")]) if informe else ""}</section>
+{_bloque_desviaciones(datos, lecturas)}
 
-<section class="junto"><h2>Equipo y condiciones</h2><table class="equipo">{tabla_eq}</table></section>
+<section class="junto"><h2>Equipo y condiciones</h2>{_tabla_datos(filas_eq)}</section>
+{_bloque_paquete(datos)}
 
 <section class="junto"><h2>Método</h2><p class="peq">
 {"Se midieron varias fuentes de luz (" + e(nombre_lampara) + "), cada una con su propio oscuro; los picos de cada fuente se compararon solo con las líneas de su lámpara y todas las líneas entraron en un único ajuste. Mediciones" if "+" in lampara else "Se midió una lámpara " + e(nombre_lampara)} en cuentas crudas, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
 para cada grupo de picos (cerca del nivel objetivo, sin saturar); los valores usados en cada medición están en «Parámetros de adquisición».
 El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó con la longitud de onda en aire de la base NIST Atomic Spectra Database
 (solo líneas de los elementos de esa lámpara; prioridad a las prominentes que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
-Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía MNL-1015 de Ocean).
+Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía {GUIA_OCEAN} de Ocean).
 El orden de la corrección depende del número de líneas y de la fracción del detector que cubren (menos de 50 %: lineal; 50–70 %: cuadrática; 70 % o más: cúbica),
 para no desviar la longitud de onda fuera del tramo con líneas. Solo el tramo calibrado (entre la primera y la última línea usada) está comprobado.
 La incertidumbre sigue la GUM (JCGM 100:2008): valor de la línea en NIST ASD (tipo B), repetibilidad del centro del pico en lecturas repetidas (tipo A, desviación estándar / √N),
 polinomio e interpolación entre líneas por validación dejando una fuera (tipo A) y muestreo del detector (0,05 píxel, rectangular, tipo B); U = 2·u (≈ 95 %).
-El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Conformidad: ILAC G8. El origen de cada valor y regla está en el anexo «Fundamentos técnicos».</p></section>
+El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Regla de decisión tomada de ILAC G8. El origen de cada valor y regla está en el anexo «Fundamentos técnicos».</p>
+<p class="peq">Los documentos citados indican de dónde sale el método de cálculo; este reporte no declara el cumplimiento de ninguna norma.</p>
+{_tabla_datos([("Versión de Calcampo", version), ("Guía de calibración citada", GUIA_OCEAN + ", Ocean Optics")])}</section>
 
 {_nota_seleccion(datos, lecturas)}
 {_antes_y_despues(lecturas)}
@@ -569,16 +684,18 @@ El error del instrumento es la máxima |desviación| en las líneas usadas y sol
 <section><h2>Anexo: fundamentos técnicos</h2><p class="peq">De dónde sale cada cálculo, valor y regla. «Criterio propio» es una decisión de ingeniería de Calcampo, declarada con su justificación.</p>{tabla_fundamentos()}</section>
 
 <div class="junto"><div class="firmas"><div>Realizado por: {e(cond.get("responsable") or "")}</div><div>Revisado por:</div><div>Fecha:</div></div>
-<p class="peq" style="margin-top:18px">Generado por Calcampo. Los residuos del ajuste no garantizan la exactitud a largo plazo: recalibre después de cambiar la ranura y, en equipos sin ranura, al cambiar o desatornillar la fibra.</p></div>
+<p class="peq" style="margin-top:18px">Generado por Calcampo {e(version)}. Los residuos del ajuste no garantizan la exactitud a largo plazo: recalibre después de cambiar la ranura y, en equipos sin ranura, al cambiar o desatornillar la fibra.</p></div>
 </body></html>"""
 
 
-def guardar(datos: dict, carpeta: Path) -> Path:
-    """Guarda el reporte (HTML) y sus datos (JSON) en carpeta/<serie>/; devuelve la ruta del HTML."""
+def guardar(datos: dict, carpeta: Path, anexos: dict[str, bytes] | None = None) -> Path:
+    """Guarda el reporte (HTML), sus datos (JSON) y los archivos anexos en carpeta/<serie>/; devuelve la ruta del HTML."""
     serie = "".join(c for c in datos["equipo"]["numero_serie"] if c.isalnum() or c in "-_") or "equipo"
     destino = Path(carpeta) / serie
     destino.mkdir(parents=True, exist_ok=True)
     base = datos["numero_reporte"]
+    for nombre, contenido in (anexos or {}).items():
+        (destino / nombre).write_bytes(contenido)
     (destino / f"{base}.json").write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
     ruta = destino / f"{base}.html"
     ruta.write_text(generar_html(datos), encoding="utf-8")

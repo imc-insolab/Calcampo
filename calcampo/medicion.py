@@ -630,7 +630,8 @@ def analizar_fuentes(fuentes: list[tuple[str, Medicion]], config=None):
         hallazgos += list(m.hallazgos)
         una = SimpleNamespace(lampara=lampara, lineas_referencia=cargar_lineas(lampara),
                               coeficientes_recomendados=resultado.coeficientes_recomendados,
-                              resolucion_medida_nm=resultado.resolucion_medida_nm)
+                              resolucion_medida_nm=resultado.resolucion_medida_nm,
+                              comparaciones=[c for c in resultado.comparaciones if c.fuente == lampara])
         hallazgos += diagnostico.revisar_fuente(una, m.picos, m.espectro.coeficientes, (float(lam.min()), float(lam.max())))
     resultado.avisos[:0] = list(dict.fromkeys(avisos))
     hallazgos += diagnostico.revisar_resultado(resultado)

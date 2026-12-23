@@ -30,6 +30,7 @@ class InfoEquipo:
     tiempo_max_us: int
     tiempo_incremento_us: int = 1
     avisos: tuple[str, ...] = ()
+    firmware: str = ""  # vacío si el equipo no lo informa
 
 
 class Equipo:
@@ -192,7 +193,14 @@ class EquipoOceanDirect(Equipo):
             tiempo_max_us=int(d.get_maximum_integration_time()),
             tiempo_incremento_us=int(opcional(d.get_integration_time_increment, 1) or 1),
             avisos=tuple(avisos),
+            firmware=self._leer_firmware(),
         )
+
+    def _leer_firmware(self) -> str:
+        try:
+            return str(self._dispositivo.Advanced.get_revision_firmware() or "").strip("\x00 \r\n")
+        except Exception:  # es un dato informativo: nunca debe impedir la conexión
+            return ""
 
     def aplicar_correcciones(self, oscuro_electrico: bool, no_linealidad: bool, boxcar: int) -> dict:
         d = self._dispositivo
@@ -290,6 +298,7 @@ class EquipoSimulado(Equipo):
         self.info = InfoEquipo(
             numero_serie="SIM0001",
             modelo="Simulado",
+            firmware="SIM-1.0",
             n_pixeles=n_pixeles,
             longitudes_onda=evaluar_polinomio(coef_equipo, p),
             coeficientes=coef_equipo,

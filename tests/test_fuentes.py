@@ -47,3 +47,15 @@ def test_cancelar_vuelve_al_resultado_y_repetir_una_fuente_la_reemplaza():
     s.agregar_fuente()
     r = _medir(s, "Hg-Ar")
     assert r["fuentes"] == ["Hg-Ar"] and len(s.lecturas) == 1
+
+
+def test_lampara_de_dos_gases_con_otra_fuente():
+    # Hg-Ar tiene dos elementos: el diagnóstico revisa que se vean las líneas de los dos
+    s = Sesion(carpeta_reportes=None)
+    s.conectar(simulado=True)
+    s.configurar_adquisicion({"repeticiones": 1})
+    _medir(s, "Hg-Ar")
+    s.agregar_fuente()
+    r = _medir(s, "Xe")
+    assert r["fuentes"] == ["Hg-Ar", "Xe"] and {l["fuente"] for l in r["lineas"]} == {"Hg-Ar", "Xe"}
+    assert not {h["codigo"] for h in r["hallazgos"]} & {"sin_hg", "sin_ar"}

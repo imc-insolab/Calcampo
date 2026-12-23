@@ -43,6 +43,7 @@ Este documento se genera con `python -m calcampo.fundamentos` a partir de `calca
 | Incertidumbre combinada y expandida | u_c = √(Σ u²); U = 2 · u_c (≈ 95 %) | Norma / guía metrológica | Ley de propagación para componentes no correlacionadas (GUM 5.1.2) y factor de cobertura k = 2 (GUM 6.2–6.3). Comprobado por simulación: U cubre la desviación real en ≥ 90 % de los casos. | [GUM](#fuentes); [SIMULACION](#fuentes) | `calibracion.py` |
 | Incertidumbre del instrumento | U = 2 · √(máx u_línea² + u_polinomio²), solo en el tramo con líneas | Criterio propio de Calcampo | Envolvente conservadora construida con los componentes GUM anteriores. | [GUM](#fuentes) | `calibracion.py` |
 | Regla de decisión | banda de guarda w = U (por defecto) o aceptación simple w = 0; elegible | Norma / guía metrológica | Reglas de decisión de ILAC-G8. «Sin margen»: la desviación cumple pero U no cabe en la tolerancia. | [ILAC_G8](#fuentes) | `calibracion.py (REGLAS_DECISION)` |
+| Dictamen del reporte | CALIBRADO: APTO; SIN MARGEN y FUERA DE TOLERANCIA: NO APTO; NO CONCLUYENTE: sin dictamen, se repite la medición | Criterio propio de Calcampo | Definido por Insolab (23-dic-2026). Resume el veredicto en longitud de onda. Solo es APTO cuando la regla de decisión asegura que se cumple la tolerancia; una medición que no concluye no permite dictaminar. | — | `ficha.py (DICTAMENES)` |
 
 ## Fuentes
 

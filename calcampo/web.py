@@ -136,6 +136,7 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])
                     sesion.configurar(datos.get("factor_tolerancia"), datos.get("resolucion_esperada_nm"),
                                       datos.get("condiciones"), datos.get("regla_decision"))
+                    sesion.configurar_informe(datos.get("informe"), datos.get("formato"))
                 elif ruta == "/api/guardar_reporte":
                     if datos.get("carpeta_reportes") is not None:
                         sesion.cambiar_carpeta_reportes(datos["carpeta_reportes"])
@@ -143,6 +144,7 @@ def crear_manejador(sesion: Sesion, simulado_por_defecto: bool = False):
                         sesion.configurar(condiciones=datos["condiciones"])
                     if "lecturas" in datos:
                         sesion.elegir_lecturas(datos["lecturas"])
+                    sesion.configurar_informe(datos.get("informe"), datos.get("formato"))
                     sesion.guardar_reporte_pedido()
                 elif ruta == "/api/lecturas_reporte":
                     sesion.elegir_lecturas(datos.get("lecturas"))

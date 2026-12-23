@@ -104,6 +104,19 @@ grabarlos en OceanView) → liberar equipo, grabar coeficientes, releer →
 medición de verificación. Se registran la fibra, la ranura, las horas de la
 lámpara y la temperatura.
 
+## Datos del reporte
+
+En la ventana «Guardar reporte…» se escriben el cliente, los números de informe y certificado, las
+desviaciones y la próxima calibración. Lo que falte se avisa, pero no impide guardar.
+
+- **Dictamen:** CALIBRADO es APTO; SIN MARGEN y FUERA DE TOLERANCIA son NO APTO; NO CONCLUYENTE queda
+  sin dictamen. La equivalencia está en `DICTAMENES`, en `calcampo/ficha.py`.
+- **Encabezado del SGC:** código, versión, fecha y logo se cambian en esa misma ventana y se recuerdan en
+  `calcampo_ajustes.json`. El logo no va en el repositorio.
+- **Paquete completo:** agrega firmware, modelo y serie de la lámpara, código interno y los espectros
+  originales en cuentas, un CSV por lectura y fuente, guardados junto al reporte.
+- **Versión:** cada reporte indica la versión de Calcampo (`calcampo/version.py`) y su commit.
+
 ## Uso en Windows (recomendado: sin .exe)
 
 Calcampo corre con el Python oficial (firmado por la Python Software Foundation), así que los

@@ -35,7 +35,7 @@
   .dato { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: .92rem; }
   .dato dt { color: var(--suave); } .dato dd { margin: 0; font-variant-numeric: tabular-nums; }
   label { display: block; font-size: .9rem; color: var(--suave); margin-bottom: 8px; }
-  input[type=number], input[type=text], textarea, select { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
+  input[type=number], input[type=text], input[type=date], input[type=file], textarea, select { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
   .check { display: flex; align-items: center; gap: 8px; color: var(--texto); margin: 8px 0 12px; }
   .pasos { display: flex; gap: 6px; margin-bottom: 12px; }
   .pasos span { flex: 1; text-align: center; font-size: .78rem; padding: 6px 2px; border-radius: 8px; background: #eef1f4; color: var(--suave); }
@@ -255,8 +255,47 @@
       <input type="text" id="dlg-carpeta" list="dlg-recientes" autocomplete="off" spellcheck="false"></label>
     <datalist id="dlg-recientes"></datalist>
     <p class="nota" style="margin:-4px 0 8px">Se crea si no existe. Dentro se guarda una subcarpeta por número de serie.</p>
+    <h3 style="margin-top:14px">Cliente y números</h3>
+    <label>Empresa<input type="text" id="i-cliente" maxlength="120"></label>
+    <div class="fila">
+      <label>Sede<input type="text" id="i-sede" maxlength="120"></label>
+      <label>Ciudad<input type="text" id="i-ciudad" maxlength="80"></label>
+    </div>
+    <div class="fila">
+      <label>Informe de servicio<input type="text" id="i-numero_informe" maxlength="40" placeholder="IOT-ST-AANNN"></label>
+      <label>Certificado<input type="text" id="i-numero_certificado" maxlength="40" placeholder="ICC-…"></label>
+    </div>
+    <h3>Desviaciones</h3>
+    <p class="nota" style="margin:0 0 6px">Las líneas fuera de tolerancia se agregan solas. Escriba aquí lo demás.</p>
+    <label>Qué no se cumplió<textarea id="i-incumplimiento" rows="2" maxlength="1000"></textarea></label>
+    <label>Qué se hizo<textarea id="i-acciones" rows="2" maxlength="1000"></textarea></label>
+    <div class="fila">
+      <label>¿El equipo quedó fuera de uso?<select id="i-fuera_de_uso">
+        <option value="">Sin indicar</option><option value="no">No</option><option value="si">Sí</option></select></label>
+      <label>Próxima calibración recomendada<input type="date" id="i-proxima_calibracion"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="i-paquete_completo"> Paquete completo</label>
+    <div id="i-paquete" class="oculto">
+      <p class="nota" style="margin:0 0 6px">Agrega firmware, lámpara, código interno y los espectros originales en cuentas (archivos CSV junto al reporte).</p>
+      <label><span id="i-firmware-rotulo"></span><input type="text" id="i-firmware" maxlength="80"></label>
+      <label>Código interno del equipo en el cliente<input type="text" id="i-codigo_interno" maxlength="80"></label>
+      <div id="i-lamparas"></div>
+    </div>
+    <details style="margin:10px 0">
+      <summary>Encabezado del SGC</summary>
+      <div class="fila" style="margin-top:8px">
+        <label>Código<input type="text" id="s-codigo" maxlength="40"></label>
+        <label>Versión<input type="text" id="s-version" maxlength="40"></label>
+        <label>Fecha del formato<input type="date" id="s-fecha"></label>
+      </div>
+      <label>Logo (PNG o JPG, hasta 1 MB)<input type="file" id="s-logo" accept="image/png,image/jpeg"></label>
+      <p class="nota" id="s-logo-estado" style="margin:-4px 0 6px"></p>
+      <button type="button" class="secundario chico" id="s-logo-quitar">Quitar el logo</button>
+      <p class="nota">Se recuerda para los próximos reportes.</p>
+    </details>
     <label>Responsable<input type="text" id="dlg-resp" maxlength="80"></label>
     <label>Observaciones<textarea id="dlg-obs" rows="3" maxlength="1000"></textarea></label>
+    <p class="nota oculto" id="dlg-falta" style="color:#8a5a00;font-weight:600"></p>
     <p class="error oculto" id="dlg-error"></p>
     <button id="dlg-ver">Guardar y ver reporte (imprimir o PDF)</button>
     <p class="nota" style="margin:8px 0 0;text-align:center"><a href="/reporte" id="dlg-previa">Vista previa sin guardar</a></p>
@@ -701,11 +740,71 @@ $("b-config").onclick = () => accion("/api/configurar", {
 $("b-liberar").onclick = () => accion("/api/liberar");
 $("b-releer").onclick = () => accion("/api/releer");
 $("b-reiniciar").onclick = () => { graficados = {}; accion("/api/reiniciar"); };
+// Datos del informe y encabezado del SGC (ventana del reporte)
+const CAMPOS_INFORME = ["cliente", "sede", "ciudad", "numero_informe", "numero_certificado", "incumplimiento", "acciones",
+                        "fuera_de_uso", "proxima_calibracion", "firmware", "codigo_interno"];
+let logoNuevo;  // undefined = sin cambios; "" = quitar; data URL = logo elegido
+function llenarInforme(e) {
+  const i = e.informe, leido = e.equipo && e.equipo.firmware;
+  for (const c of CAMPOS_INFORME) $("i-" + c).value = i[c] || "";
+  $("i-paquete_completo").checked = i.paquete_completo;
+  $("i-firmware-rotulo").textContent = leido ? "Firmware (leído del equipo)" : "Firmware (el equipo no lo informó: escríbalo)";
+  $("i-firmware").disabled = !!leido;
+  if (leido) $("i-firmware").value = leido;
+  $("i-lamparas").innerHTML = e.lamparas_usadas.map(l => {
+    const d = i.lamparas[l] || {};
+    return `<div class="fila"><label>Modelo de la lámpara ${esc(l)}<input type="text" maxlength="80" data-lampara="${esc(l)}" data-campo="modelo" value="${esc(d.modelo || "")}"></label>
+      <label>Número de serie<input type="text" maxlength="80" data-lampara="${esc(l)}" data-campo="serie" value="${esc(d.serie || "")}"></label></div>`;
+  }).join("");
+  for (const c of ["codigo", "version", "fecha"]) $("s-" + c).value = e.formato[c] || "";
+  logoNuevo = undefined;
+  $("s-logo").value = "";
+  $("s-logo-estado").textContent = e.formato.con_logo ? "Hay un logo guardado." : "Todavía no hay logo.";
+  revisarInforme();
+}
+function informeEscrito() {
+  const informe = { paquete_completo: $("i-paquete_completo").checked, lamparas: {} };
+  for (const c of CAMPOS_INFORME) if (!$("i-" + c).disabled) informe[c] = $("i-" + c).value;
+  document.querySelectorAll("#i-lamparas input").forEach(x => {
+    (informe.lamparas[x.dataset.lampara] = informe.lamparas[x.dataset.lampara] || {})[x.dataset.campo] = x.value;
+  });
+  const formato = { codigo: $("s-codigo").value, version: $("s-version").value, fecha: $("s-fecha").value };
+  if (logoNuevo !== undefined) formato.logo = logoNuevo;
+  return { informe, formato };
+}
+// Avisa lo que falta, sin impedir que se guarde el reporte.
+function revisarInforme() {
+  const v = c => $("i-" + c).value.trim(), falta = [], avisos = [];
+  $("i-paquete").classList.toggle("oculto", !$("i-paquete_completo").checked);
+  for (const [c, nombre] of [["cliente", "empresa"], ["sede", "sede"], ["ciudad", "ciudad"], ["numero_informe", "informe de servicio"],
+       ["numero_certificado", "certificado"], ["fuera_de_uso", "si quedó fuera de uso"], ["proxima_calibracion", "próxima calibración"]])
+    if (!v(c)) falta.push(nombre);
+  if ($("i-paquete_completo").checked) {
+    if (!v("firmware")) falta.push("firmware");
+    if (!v("codigo_interno")) falta.push("código interno");
+    if ([...document.querySelectorAll("#i-lamparas input")].some(x => !x.value.trim())) falta.push("modelo o serie de la lámpara");
+  }
+  if (falta.length) avisos.push(`Falta: ${falta.join(", ")}.`);
+  if (v("numero_informe") && !/^IOT-ST-\d{5}$/.test(v("numero_informe"))) avisos.push("El informe de servicio no tiene la forma IOT-ST-AANNN.");
+  if (v("numero_certificado") && !/^ICC-./.test(v("numero_certificado"))) avisos.push("El certificado no empieza por ICC-.");
+  $("dlg-falta").textContent = avisos.join(" ");
+  $("dlg-falta").classList.toggle("oculto", !avisos.length);
+}
+$("dlg-reporte").addEventListener("input", revisarInforme);
+$("s-logo").onchange = () => {
+  const archivo = $("s-logo").files[0];
+  if (!archivo) return;
+  const lector = new FileReader();
+  lector.onload = () => { logoNuevo = lector.result; $("s-logo-estado").textContent = `Se usará ${archivo.name}.`; };
+  lector.readAsDataURL(archivo);
+};
+$("s-logo-quitar").onclick = () => { logoNuevo = ""; $("s-logo").value = ""; $("s-logo-estado").textContent = "El reporte irá sin logo."; };
 // La ventana del reporte solo se abre con el botón «Guardar reporte…»; el reporte nunca se guarda solo.
 function pedirReporte(e, ini, ver) {
   const r = ver || ini;
   if (!r || e.etapa === "trabajando") return;
-  $("dlg-veredicto").innerHTML = `<div class="veredicto ${r.veredicto}">${VEREDICTOS[r.veredicto] || esc(r.veredicto)}</div>`;
+  $("dlg-veredicto").innerHTML = `<div class="veredicto ${r.veredicto}">${esc(e.dictamenes[r.veredicto] || "")}<br><small>${VEREDICTOS[r.veredicto] || esc(r.veredicto)}</small></div>`;
+  llenarInforme(e);
   const n = (e.lecturas || []).length;
   $("dlg-texto").textContent = (n > 1
     ? `Reporte ${e.numero_reporte || ""}: la sesión tiene ${n} lecturas. Elija cuáles incluir; el reporte compara coeficientes y resultados de la primera y la última elegidas.`
@@ -734,6 +833,8 @@ $("dlg-previa").onclick = async ev => {
   ev.preventDefault();
   const ventana = window.open("about:blank", "_blank");
   try {
+    pintar(await api("/api/configurar", informeEscrito()));
+    logoNuevo = undefined;
     if ((estado.lecturas || []).length > 1) pintar(await api("/api/lecturas_reporte", { lecturas: lecturasElegidas() }));
     if (ventana) ventana.location = "/reporte"; else location.href = "/reporte";
   } catch (err) {
@@ -741,11 +842,16 @@ $("dlg-previa").onclick = async ev => {
     $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto");
   }
 };
-$("dlg-cerrar").onclick = () => $("dlg-reporte").classList.add("oculto");
+$("dlg-cerrar").onclick = async () => {  // no guarda el reporte, pero conserva lo escrito
+  try {
+    pintar(await api("/api/configurar", informeEscrito()));
+    $("dlg-reporte").classList.add("oculto");
+  } catch (err) { $("dlg-error").textContent = err.message; $("dlg-error").classList.remove("oculto"); }
+};
 $("dlg-ver").onclick = async () => {
   const ventana = window.open("about:blank", "_blank");  // abrir ya, para que el navegador no la bloquee
   try {
-    const cuerpo = { carpeta_reportes: $("dlg-carpeta").value,
+    const cuerpo = { ...informeEscrito(), carpeta_reportes: $("dlg-carpeta").value,
       condiciones: { responsable: $("dlg-resp").value, observaciones: $("dlg-obs").value } };
     if ((estado.lecturas || []).length > 1) cuerpo.lecturas = lecturasElegidas();
     pintar(await api("/api/guardar_reporte", cuerpo));

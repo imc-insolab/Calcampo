@@ -31,8 +31,11 @@ TIPOS = {
     "criterio": "Criterio propio de Calcampo",
 }
 
+# Revisión de la guía que se cita en el reporte
+GUIA_OCEAN = "MNL-1015 Rev A (feb. 2026)"
+
 FUENTES = {
-    "MNL1015": ("Ocean Optics, Wavelength Calibration Quick Start Guide MNL-1015 Rev A (feb. 2026).",
+    "MNL1015": (f"Ocean Optics, Wavelength Calibration Quick Start Guide {GUIA_OCEAN}.",
                 "https://www.oceanoptics.com/wp-content/uploads/2026/02/"
                 "MNL-1015-Wavelength-Calibration-QSG-Rev-A_OceanOptics_Feb2026.pdf"),
     "OCEAN_MANUALES": ("Ocean Optics, manuales de usuario S2000 / USB2000, capítulo «Calibrating the wavelength» "
@@ -220,6 +223,10 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
                "calibracion.py (REGLAS_DECISION)", "norma",
                "Reglas de decisión de ILAC-G8. «Sin margen»: la desviación cumple pero U no cabe en la tolerancia.",
                ("ILAC_G8",)),
+    Fundamento("Dictamen del reporte", "CALIBRADO: APTO; SIN MARGEN y FUERA DE TOLERANCIA: NO APTO; "
+               "NO CONCLUYENTE: sin dictamen, se repite la medición", "ficha.py (DICTAMENES)", "criterio",
+               "Definido por Insolab (23-dic-2026). Resume el veredicto en longitud de onda. Solo es APTO cuando la regla de decisión asegura que se "
+               "cumple la tolerancia; una medición que no concluye no permite dictaminar.", ()),
 )
 
 
