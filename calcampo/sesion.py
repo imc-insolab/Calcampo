@@ -25,10 +25,11 @@ import numpy as np
 from .calibracion import REGLAS_DECISION, Configuracion, Resultado, cobertura_lamparas
 from .lineas import LAMPARAS, NOMBRES_LAMPARAS, normalizar_lampara
 from .equipo import EquipoOceanDirect, EquipoSimulado, EspectroInvalido, SinEquipo
-from . import reporte
+from . import anexos, ficha, reporte
 from .fabrica import RegistroCorrupto, RegistroFabrica, mas_antiguos_en_reportes
 from . import medicion as med
 from .medicion import ConfigMedicion, analizar_fuentes, combinar, medir_lampara, medir_oscuro, planificar
+from .version import version_completa
 
 # Etapas
 SIN_EQUIPO = "sin_equipo"
@@ -110,6 +111,14 @@ class Sesion:
         guardada = ajustes.get("carpeta_reportes")
         self.carpeta_reportes = Path(carpeta_reportes or guardada or "reportes").resolve()
         self.ultimo_reporte: Path | None = None
+        self.version = version_completa()
+        # Encabezado del SGC (logo, código, versión y fecha del formato); se recuerda entre sesiones
+        self.formato = ficha.formato_guardado(ajustes)
+        # Cliente, números, desviaciones y «Paquete completo»: los escribe el técnico
+        self.informe = ficha.informe_vacio()
+        # Espectros originales por lectura, para el anexo: {n: [(lámpara, datos)]}
+        self.crudos: dict[int, list[tuple[str, dict]]] = {}
+        self._crudos_fuentes: list[tuple[str, dict]] = []  # los de la lectura en curso
         # Coeficientes de fábrica por número de serie (persistente; nunca se sobrescribe)
         self.fabrica = None if archivo_fabrica is None else RegistroFabrica(archivo_fabrica)
         self.aviso_fabrica: str | None = None
@@ -203,6 +212,7 @@ class Sesion:
                 "coeficientes": [float(c) for c in info.coeficientes[:4]],
                 "saturacion": info.saturacion,
                 "avisos": list(info.avisos),
+                "firmware": info.firmware,
                 "lamparas_cobertura": self._cobertura_lamparas(info),
             },
             "resolucion": None if info is None else self._resolucion(info),
@@ -223,6 +233,11 @@ class Sesion:
             },
             "adquisicion": self._adquisicion(info),
             "condiciones": self.condiciones,
+            "version": self.version,
+            "informe": self.informe,
+            "formato": {**{k: v for k, v in self.formato.items() if k != "logo"}, "con_logo": bool(self.formato["logo"])},
+            "dictamenes": {k: v[0] for k, v in ficha.DICTAMENES.items()},
+            "lamparas_usadas": self._lamparas_usadas(self.lecturas),
             "resultados": self.resultados,
             "coeficientes_cambiados": self._coeficientes_cambiados(),
             "numero_reporte": self.numero_reporte,
@@ -255,20 +270,41 @@ class Sesion:
             return self.lecturas
         return [l for l in self.lecturas if l["n"] in self.seleccion]
 
+    @staticmethod
+    def _lamparas_usadas(lecturas: list[dict]) -> list[str]:
+        return list(dict.fromkeys(f for l in lecturas for f in l["resultado"].get("fuentes", [])))
+
     def datos_reporte(self) -> dict | None:
         if not self.resultados or not self.equipo:
             return None
         estado = self.estado()
+        equipo = estado["equipo"]
+        firmware = equipo.pop("firmware")  # solo va en el reporte con «Paquete completo»
         lecturas = self.lecturas_del_reporte()
         resultados = self.resultados
         if lecturas:  # coherente con la selección: la primera es el antes y la última el después
             resultados = {"inicial": lecturas[0]["resultado"]}
             if len(lecturas) > 1:
                 resultados["verificacion"] = lecturas[-1]["resultado"]
+        completo = self.informe["paquete_completo"]
+        paquete = None
+        if completo:
+            paquete = {
+                "firmware": firmware or self.informe["firmware"],
+                "firmware_leido": bool(firmware),
+                "codigo_interno": self.informe["codigo_interno"],
+                "lamparas": [{"lampara": l, **self.informe["lamparas"].get(l, {"modelo": "", "serie": ""})}
+                             for l in self._lamparas_usadas(lecturas)],
+                "anexos": self._anexos()[0],
+            }
         return {
+            "version_calcampo": self.version,
+            "formato": dict(self.formato),
+            "informe": {k: v for k, v in self.informe.items() if k not in ("firmware", "codigo_interno", "lamparas")},
+            "paquete": paquete,
             "numero_reporte": self.numero_reporte,
             "fecha_reporte": datetime.now().isoformat(timespec="seconds"),
-            "equipo": estado["equipo"],
+            "equipo": equipo,
             "resolucion": estado["resolucion"],
             "condiciones": dict(self.condiciones),
             "lampara": resultados["inicial"].get("lampara") or self.lampara,
@@ -281,6 +317,9 @@ class Sesion:
             "simulado": self.simulado,
         }
 
+    def _anexos(self) -> tuple[list[dict], dict[str, bytes]]:
+        return anexos.crear(self.numero_reporte, self.crudos, [l["n"] for l in self.lecturas_del_reporte()])
+
     def html_reporte(self) -> str | None:
         datos = self.datos_reporte()
         return None if datos is None else reporte.generar_html(datos)
@@ -290,7 +329,8 @@ class Sesion:
         if datos is None:
             return None
         try:
-            self.ultimo_reporte = reporte.guardar(datos, self.carpeta_reportes)
+            self.ultimo_reporte = reporte.guardar(
+                datos, self.carpeta_reportes, self._anexos()[1] if datos["paquete"] else None)
             self.reporte_pendiente = False
             return self.ultimo_reporte
         except OSError as e:
@@ -305,6 +345,16 @@ class Sesion:
             return json.loads(self.archivo_ajustes.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {}
+
+    def _guardar_ajustes(self, **cambios) -> None:
+        """Recuerda ajustes para la próxima vez, sin tocar los demás."""
+        if self.archivo_ajustes is None:
+            return
+        try:
+            self.archivo_ajustes.write_text(json.dumps({**self._leer_ajustes(), **cambios}, ensure_ascii=False, indent=1),
+                                            encoding="utf-8")
+        except OSError:
+            pass  # no impide guardar el reporte; solo no se recordará
 
     def cambiar_carpeta_reportes(self, ruta: str) -> Path:
         """Fija la carpeta (en el computador que corre la app) donde se guardan los reportes.
@@ -327,13 +377,7 @@ class Sesion:
             raise ValueError(f"No se puede guardar en {carpeta}: {e.strerror or e}") from None
         self.carpeta_reportes = carpeta
         self.carpetas_recientes = ([str(carpeta)] + [c for c in self.carpetas_recientes if c != str(carpeta)])[:6]
-        if self.archivo_ajustes is not None:
-            try:
-                self.archivo_ajustes.write_text(json.dumps(
-                    {"carpeta_reportes": str(carpeta), "carpetas_recientes": self.carpetas_recientes},
-                    ensure_ascii=False, indent=1), encoding="utf-8")
-            except OSError:
-                pass  # no impide guardar el reporte; solo no se recordará
+        self._guardar_ajustes(carpeta_reportes=str(carpeta), carpetas_recientes=self.carpetas_recientes)
         return carpeta  # el reporte solo se guarda cuando el usuario lo pide (guardar_reporte_pedido)
 
     def guardar_reporte_pedido(self) -> Path:
@@ -456,6 +500,20 @@ class Sesion:
         if condiciones and self.resultados:
             self.reporte_pendiente = True
 
+    def configurar_informe(self, informe: dict | None = None, formato: dict | None = None) -> None:
+        """Datos del reporte que escribe el técnico y encabezado del SGC."""
+        with self._candado:
+            nuevo_informe = ficha.actualizar_informe(self.informe, informe or {})
+            nuevo_formato = ficha.actualizar_formato(self.formato, formato or {})
+            if (nuevo_informe, nuevo_formato) == (self.informe, self.formato):
+                return
+            self.informe = nuevo_informe
+            if nuevo_formato != self.formato:
+                self.formato = nuevo_formato
+                self._guardar_ajustes(formato_sgc=nuevo_formato)
+            if self.resultados:
+                self.reporte_pendiente = True
+
     def conectar(self, simulado: bool = False, numero_serie: str | None = None, **opciones_simulador):
         with self._candado:
             self._exigir_libre()
@@ -477,6 +535,7 @@ class Sesion:
             # si se reconecta el mismo equipo (por ejemplo, al releer los coeficientes).
             if self._serie_config != self.equipo.info.numero_serie:
                 self.lampara = None  # otro equipo, quizá otro cliente: se vuelve a preguntar
+                self.informe = ficha.informe_vacio()
                 self.config_medicion = med.recomendada(self.equipo.info)
                 self._serie_config = self.equipo.info.numero_serie
             self.etapa = LISTO_LAMPARA
@@ -567,6 +626,8 @@ class Sesion:
             self.ultimo_reporte = None
             self.reporte_pendiente = False
             self.lecturas.clear()
+            self.crudos.clear()
+            self.informe = ficha.informe_siguiente(self.informe)
             self.lampara = None  # se vuelve a preguntar
             self.seleccion = None
             self.resultados.clear()
@@ -654,6 +715,7 @@ class Sesion:
     def _tarea_lampara(self):
         if not self.agregando:
             self.fuentes = []  # lectura nueva: se empieza con esta fuente
+            self._crudos_fuentes = []
         self._config_plan = ConfigMedicion(**med.config_a_dict(self.config_medicion))
         self.config.lampara = self.lampara
         if self.simulado:  # el simulador emite las líneas de la lámpara elegida
@@ -700,6 +762,9 @@ class Sesion:
         self._registrar_resolucion(resultado)
         datos = resultado_a_dict(resultado)
         datos["fecha"] = datetime.now().isoformat(timespec="seconds")
+        self._crudos_fuentes = [c for c in self._crudos_fuentes if c[0] != self.lampara] + [
+            (self.lampara, anexos.capturar(self.equipo.info, self.plan, self._correcciones["aplicadas"], datos["fecha"]))]
+        datos["version_calcampo"] = self.version
         datos["fuentes"] = [l for l, _ in self.fuentes]
         datos["grupos"] = [dict(g, fuente=l) for l, m in self.fuentes for g in m.espectro.metadatos["grupos"]]
         reco = med.config_a_dict(med.recomendada(self.equipo.info))
@@ -723,6 +788,7 @@ class Sesion:
             self.lecturas[-1] = lectura  # la misma lectura, ahora con una fuente más
         else:
             self.lecturas.append(lectura)
+        self.crudos[lectura["n"]] = list(self._crudos_fuentes)
         self.agregando = False
         self.medicion = medicion
         if self.numero_reporte is None:
