@@ -50,6 +50,7 @@ def test_reporte_para_todos_los_clientes(sesion):
                   "2026-01-15", LOGO, "Se grabaron<br>los coeficientes", "líneas superan la tolerancia", GUIA_OCEAN,
                   sesion.version, "no declara el cumplimiento de ninguna norma"):
         assert texto in html, texto
+    assert "Regla de decisión tomada de ILAC G8" in html and "Conformidad: ILAC" not in html
     assert 'dictamen">NO APTO<' in html and "FUERA DE TOLERANCIA" in html
     # Sin «Paquete completo» no aparecen esos datos, ni en el reporte ni en su JSON, y no hay anexos
     assert "Información adicional" not in html

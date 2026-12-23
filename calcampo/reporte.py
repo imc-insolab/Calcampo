@@ -671,7 +671,7 @@ El orden de la corrección depende del número de líneas y de la fracción del 
 para no desviar la longitud de onda fuera del tramo con líneas. Solo el tramo calibrado (entre la primera y la última línea usada) está comprobado.
 La incertidumbre sigue la GUM (JCGM 100:2008): valor de la línea en NIST ASD (tipo B), repetibilidad del centro del pico en lecturas repetidas (tipo A, desviación estándar / √N),
 polinomio e interpolación entre líneas por validación dejando una fuera (tipo A) y muestreo del detector (0,05 píxel, rectangular, tipo B); U = 2·u (≈ 95 %).
-El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Conformidad: ILAC G8. El origen de cada valor y regla está en el anexo «Fundamentos técnicos».</p>
+El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Regla de decisión tomada de ILAC G8. El origen de cada valor y regla está en el anexo «Fundamentos técnicos».</p>
 <p class="peq">Los documentos citados indican de dónde sale el método de cálculo; este reporte no declara el cumplimiento de ninguna norma.</p>
 {_tabla_datos([("Versión de Calcampo", version), ("Guía de calibración citada", GUIA_OCEAN + ", Ocean Optics")])}</section>
 
