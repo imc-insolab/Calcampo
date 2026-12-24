@@ -1,4 +1,5 @@
 import json
+import sys
 import threading
 import time
 import urllib.request
@@ -336,12 +337,34 @@ def test_fundamentos_documentados():
 
     raiz = Path(__file__).resolve().parent.parent
     assert (raiz / "docs" / "fundamentos-tecnicos.md").read_text(encoding="utf-8") == fundamentos.markdown(), \
-        "Regenere docs/fundamentos-tecnicos.md con: python -m calcampo.fundamentos"
+        "Regenere docs/fundamentos-tecnicos.md con: python herramientas/generar_documentos.py"
     for f in fundamentos.FUNDAMENTOS:
         assert f.tipo in fundamentos.TIPOS
         assert all(c in fundamentos.FUENTES for c in f.fuentes)
         assert f.tipo == "criterio" or f.tipo == "matematica" or f.fuentes, f.tema
+        # Un criterio propio está confirmado por Insolab o figura como supuesto con sus opciones.
+        assert f.tipo != "criterio" or f.confirmado or f.supuesto, f.tema
+        assert bool(f.supuesto) == bool(f.opciones), f.tema
+    codigos = [f.supuesto for f in fundamentos.FUNDAMENTOS if f.supuesto]
+    assert len(codigos) == len(set(codigos))
     assert "Fundamentos técnicos" in fundamentos.pagina_html()
+    assert "sin confirmar" in fundamentos.pagina_html()
+    assert "sin confirmar" not in fundamentos.tabla_html()  # el anexo del reporte no lleva el estado
+
+
+def test_bibliografia_y_pendientes_al_dia():
+    import importlib.util
+    from pathlib import Path
+
+    raiz = Path(__file__).resolve().parent.parent
+    ruta = raiz / "herramientas" / "generar_documentos.py"
+    spec = importlib.util.spec_from_file_location("generar_documentos", ruta)
+    modulo = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = modulo
+    spec.loader.exec_module(modulo)
+    for nombre, generar in modulo.DOCUMENTOS.items():
+        assert (raiz / "docs" / nombre).read_text(encoding="utf-8") == generar(), \
+            f"Regenere docs/{nombre} con: python herramientas/generar_documentos.py"
 
 
 def test_error_de_conexion_simple(monkeypatch):

@@ -10,10 +10,10 @@ Flujo:
    coeficientes vigentes, con un orden que depende de cuántas líneas hay y de
    qué fracción del detector cubren (fuera de ese tramo la corrección es una
    extrapolación: un orden alto puede desviarse varios nm en los extremos).
-7. Error del instrumento e incertidumbre (GUM, JCGM 100:2008): ver `estimar_incertidumbre`.
+6. Error del instrumento e incertidumbre (GUM, JCGM 100:2008): ver `estimar_incertidumbre`.
    Con la regla de decisión "banda_guarda" (ILAC G8) una línea es conforme solo si
    |desviación| + U ≤ tolerancia.
-6. Rango: tramo del detector calibrado (interpolación) frente al rango total
+7. Rango: tramo del detector calibrado (interpolación) frente al rango total
    del equipo, y cuánto cambian los coeficientes nuevos la λ de cada píxel,
    sobre todo en las zonas sin líneas, donde no se puede comprobar.
 """
@@ -35,11 +35,11 @@ ORDEN_MAXIMO = 3  # los equipos Ocean usan un polinomio de orden 3
 # cúbica se ajusta bien dentro del tramo pero se dispara fuera de él.
 # Criterio propio, elegido con simulación (ver fundamentos.py).
 ORDEN_POR_COBERTURA = ((0.70, 3), (0.50, 2), (0.0, 1))
-PUNTOS_CURVA_CAMBIO = 300
+PUNTOS_CURVA_CAMBIO = 300  # puntos de la curva "cambio de λ por píxel" que se guardan
 
 # Incertidumbre (ver `estimar_incertidumbre`)
 K_COBERTURA = 2.0  # U = k · u, ≈ 95 % (GUM 6.2–6.3)
-U_REF_POR_DEFECTO = 0.001  # nm, si NIST no da la incertidumbre de la línea (conservador)
+U_REF_POR_DEFECTO = 0.001  # nm, si NIST no da la incertidumbre de la línea (criterio propio)
 FRACCION_MUESTREO = 0.05  # semiancho en píxeles, rectangular u = a/√3 (GUM 4.3.7); el valor es criterio propio
 REPETICIONES_TABLA = (1, 2, 3, 5, 10, 20)
 BANDA_GUARDA = "banda_guarda"  # conforme si |desviación| + U ≤ tolerancia (ILAC G8)
@@ -47,7 +47,7 @@ SIMPLE = "simple"  # conforme si |desviación| ≤ tolerancia; la U es solo info
 REGLAS_DECISION = {
     BANDA_GUARDA: "Con banda de guarda: conforme si |desviación| + U ≤ tolerancia (ILAC G8)",
     SIMPLE: "Simple: conforme si |desviación| ≤ tolerancia; la incertidumbre solo se informa",
-}  # puntos de la curva "cambio de λ por píxel" que se guardan
+}
 
 
 @dataclass

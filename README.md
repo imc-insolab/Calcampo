@@ -7,12 +7,26 @@ líneas de los elementos de esa lámpara.
 
 ## Estado
 
-Pasos 1 a 3 de 4: núcleo de cálculo, medición con el equipo conectado y app web.
+Las cuatro partes están hechas:
 
 1. Núcleo de cálculo
 2. Conexión al equipo con OceanDirect y medición automática por pico
-3. **App web para usar desde el celular** ← este paso
-4. Informe PDF e historial por número de serie
+3. App web para usar desde el celular
+4. Reporte imprimible e historial por número de serie
+
+Lo que falta, y los supuestos que Insolab debe confirmar o cambiar, está en una sola lista:
+[docs/pendientes.md](docs/pendientes.md).
+
+## Documentos
+
+- [docs/pendientes.md](docs/pendientes.md): tareas, decisiones y supuestos por confirmar.
+- [docs/fundamentos-tecnicos.md](docs/fundamentos-tecnicos.md): de dónde sale cada valor y regla.
+- [docs/bibliografia.md](docs/bibliografia.md): todas las fuentes y cómo se comprobó cada una.
+- [docs/calibracion-ocean-insight.md](docs/calibracion-ocean-insight.md): investigación inicial.
+
+Los tres primeros se generan con `python herramientas/generar_documentos.py` a partir de
+`calcampo/fundamentos.py`. Un valor nuevo en el código se agrega ahí, con su fuente o como supuesto.
+Las simulaciones que se citan se repiten con `python herramientas/simular_supuestos.py`.
 
 ## Qué hace el núcleo
 
@@ -31,7 +45,8 @@ Pasos 1 a 3 de 4: núcleo de cálculo, medición con el equipo conectado y app w
   picos (factor 0,5 por defecto) y comparada con la esperada si se indica.
 - Recomienda **coeficientes nuevos**: ajusta una corrección sobre los
   coeficientes vigentes, de orden 0 a 3 según cuántas líneas haya
-  (1 línea: desplazamiento; 2-3: lineal; 4: cuadrática; 5 o más: cúbica).
+  (1 línea: desplazamiento; 2-3: lineal; 4: cuadrática; 5 o más: cúbica) y qué
+  parte del detector cubran (menos de 50 %: lineal; 50–70 %: cuadrática).
 
 ## Uso
 
@@ -49,7 +64,7 @@ Opciones: `--factor` (tolerancia como fracción de la resolución),
 `herramientas/generar_lineas_nist.py` regenera el CSV a partir de una consulta
 de NIST ASD (Hg;Ar, 200–1100 nm, aire, formato tab-delimited).
 
-## Medición con el equipo conectado (paso 2)
+## Medición con el equipo conectado
 
 Requisitos en el computador que tiene el espectrómetro por USB:
 
@@ -71,8 +86,8 @@ El programa:
    coeficientes vigentes, la saturación y los límites de integración.
 2. Con la lámpara encendida explora el espectro (un tiempo corto y otro
    largo para encontrar también las líneas débiles).
-3. Calcula para cada pico el tiempo de integración que lo deja cerca del
-   70 % de la escala sin saturar, y los promedios para una SNR de ~300
+3. Calcula para cada pico el tiempo de integración que lo deja entre
+   el 80 % y el 90 % de la escala sin saturar, y los promedios para una SNR de ~300
    (con tope de 10 s por grupo). Los picos con tiempos parecidos se miden
    juntos.
 4. Mide cada grupo; si un pico satura (la lámpara aún se calienta), acorta
@@ -86,7 +101,7 @@ Si un pico satura incluso con el tiempo mínimo, se pide atenuar la luz; el
 análisis lo estima desde sus flancos (con menos peso) o lo excluye si el
 ajuste no es fiable.
 
-## App web (paso 3)
+## App web
 
 En el computador que tiene el espectrómetro (y OceanView cerrado):
 
@@ -157,9 +172,9 @@ con la lámpara encendida, si la lámpara aún se calienta o cambió de
 intensidad, si hay píxeles calientes (los ignora), si el R² del ajuste se
 aleja de 1 (línea mal asignada) y si el equipo entrega datos fuera de rango.
 
-Basado en la guía de calibración de Ocean (MNL-1015): polinomio de orden 3,
-centro subpíxel, picos sin saturar y prioridad a las líneas prominentes que
-lista Ocean (Hg-Ar: MNL-1015; Xe: guía de las lámparas AR-2…XE-2, solo Xe I).
+De la guía de calibración de Ocean (MNL-1015) salen el polinomio de orden 3 y
+los picos sin saturar. La prioridad a las líneas prominentes sale de las listas
+de Ocean (Hg-Ar: manual de la HG-1; Xe: guía de las lámparas AR-2…XE-2, solo Xe I).
 
 ## Coeficientes de fábrica
 

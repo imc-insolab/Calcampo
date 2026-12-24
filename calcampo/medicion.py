@@ -324,7 +324,7 @@ def planificar(equipo: Equipo, cfg: ConfigMedicion | None = None) -> PlanMedicio
     avisos += [h.mensaje for h in hallazgos if h.codigo == "lampara_calentando"]
 
     # Agrupación: se ordena por tiempo y se juntan los que caben en el factor;
-    # el grupo usa el tiempo más corto (ninguno satura) y los promedios mayores.
+    # el grupo usa la media geométrica de los tiempos y los promedios mayores.
     grupos: list[Grupo] = []
     for pixel, t, n in sorted(necesidades, key=lambda x: x[1]):
         if grupos and t <= grupos[-1].tiempo_us * cfg.factor_agrupacion:
