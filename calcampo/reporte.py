@@ -662,15 +662,16 @@ table.fundamentos{{border-collapse:collapse;width:100%;font-size:9.5px}} .fundam
 {_bloque_paquete(datos)}
 
 <section class="junto"><h2>Método</h2><p class="peq">
-{"Se midieron varias fuentes de luz (" + e(nombre_lampara) + "), cada una con su propio oscuro; los picos de cada fuente se compararon solo con las líneas de su lámpara y todas las líneas entraron en un único ajuste. Mediciones" if "+" in lampara else "Se midió una lámpara " + e(nombre_lampara)} en cuentas crudas, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
-para cada grupo de picos (cerca del nivel objetivo, sin saturar); los valores usados en cada medición están en «Parámetros de adquisición».
+{"Se midieron varias fuentes de luz (" + e(nombre_lampara) + "), cada una con su propio oscuro; los picos de cada fuente se compararon solo con las líneas de su lámpara y todas las líneas entraron en un único ajuste. Mediciones" if "+" in lampara else "Se midió una lámpara " + e(nombre_lampara)} en cuentas del detector, con resta de oscuro tomado con los mismos parámetros. En modo automático el tiempo de integración y los promedios se ajustan
+para cada grupo de picos (cerca del nivel objetivo, sin saturar); los valores usados en cada medición, y las correcciones del equipo que estaban activas, están en «Parámetros de adquisición».
 El centro de cada pico se obtuvo con un ajuste gaussiano subpíxel y se comparó con la longitud de onda en aire de la base NIST Atomic Spectra Database
 (solo líneas de los elementos de esa lámpara; prioridad a las prominentes que lista Ocean). La tolerancia es {n(datos.get("factor_tolerancia"), 2)} × la resolución medida (FWHM).
-Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado (procedimiento de la guía {GUIA_OCEAN} de Ocean).
+Los coeficientes recomendados corrigen el polinomio de orden 3 del equipo con un ajuste ponderado sobre los coeficientes vigentes.
+El modelo es el de la guía {GUIA_OCEAN} de Ocean; el ajuste no es igual, porque la guía calcula el polinomio completo con una regresión sin pesos.
 El orden de la corrección depende del número de líneas y de la fracción del detector que cubren (menos de 50 %: lineal; 50–70 %: cuadrática; 70 % o más: cúbica),
 para no desviar la longitud de onda fuera del tramo con líneas. Solo el tramo calibrado (entre la primera y la última línea usada) está comprobado.
 La incertidumbre sigue la GUM (JCGM 100:2008): valor de la línea en NIST ASD (tipo B), repetibilidad del centro del pico en lecturas repetidas (tipo A, desviación estándar / √N),
-polinomio e interpolación entre líneas por validación dejando una fuera (tipo A) y muestreo del detector (0,05 píxel, rectangular, tipo B); U = 2·u (≈ 95 %).
+polinomio e interpolación entre líneas por validación dejando una fuera (tipo A) y muestreo del detector (0,05 píxel, rectangular, tipo B; valor de Calcampo); U = 2·u (≈ 95 %). No incluye la temperatura ni la deriva posterior a la medición.
 El error del instrumento es la máxima |desviación| en las líneas usadas y solo es válido en el tramo con líneas. Regla de decisión tomada de ILAC G8. El origen de cada valor y regla está en el anexo «Fundamentos técnicos».</p>
 <p class="peq">Los documentos citados indican de dónde sale el método de cálculo; este reporte no declara el cumplimiento de ninguna norma.</p>
 {_tabla_datos([("Versión de Calcampo", version), ("Guía de calibración citada", GUIA_OCEAN + ", Ocean Optics")])}</section>

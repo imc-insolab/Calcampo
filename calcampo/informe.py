@@ -1,4 +1,4 @@
-"""Presentación del resultado en texto (el informe PDF llega en el paso 4)."""
+"""Presentación del resultado en texto, para la consola (el reporte imprimible está en reporte.py)."""
 
 from .calibracion import Resultado
 

@@ -3,6 +3,11 @@
 Investigación de diciembre de 2026. Las fuentes están al final. Las marcadas como
 "inferencia" son criterio propio, no algo que diga una fuente.
 
+> Es la investigación inicial y queda como registro. Los valores vigentes están en
+> [fundamentos-tecnicos.md](fundamentos-tecnicos.md), las fuentes en [bibliografia.md](bibliografia.md) y lo que
+> falta confirmar en [pendientes.md](pendientes.md). La sección 4 dice que 0,5 × FWHM es "más exigente y
+> razonable": eso es opinión de Claude, sin fuente (supuesto S-01).
+
 ## 1. Procedimiento oficial (Quick Start Guide MNL-1015, rev. feb. 2026)
 
 1. **Modelo.** La relación píxel → λ es un polinomio de **orden 3**:

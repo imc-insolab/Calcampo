@@ -11,7 +11,7 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 RAIZ = Path(__file__).resolve().parent.parent
 
 
@@ -36,7 +36,7 @@ def _commit() -> str | None:
 
 @lru_cache(maxsize=1)
 def version_completa() -> str:
-    """Por ejemplo «1.0.0 (cf2f305 2026-12-13)».
+    """Por ejemplo «1.0.1 (cf2f305 2026-12-13)».
 
     Se calcula una sola vez, al arrancar: si se actualiza el código con la app abierta, el cálculo
     lo sigue haciendo la versión que ya estaba cargada."""
