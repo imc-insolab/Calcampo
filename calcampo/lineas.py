@@ -59,7 +59,7 @@ LINEAS_CALIBRACION = {
            1083.834),
 }
 
-# Líneas "más prominentes" según Ocean (Hg-Ar: guía MNL-1015 y manual HG-1;
+# Líneas "más prominentes" según Ocean (Hg-Ar: manual HG-1;
 # Xe: guía de las lámparas AR-2…XE-2, solo las Xe I). El emparejamiento empieza por ellas; las demás de la lista
 # sirven de apoyo (por ejemplo en el NIR, donde Ocean casi no lista líneas).
 # 313,16 y 772,40 nm de la lista de Ocean son mezclas de dos líneas y 365,01 nm

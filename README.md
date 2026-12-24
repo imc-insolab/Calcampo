@@ -172,9 +172,9 @@ con la lámpara encendida, si la lámpara aún se calienta o cambió de
 intensidad, si hay píxeles calientes (los ignora), si el R² del ajuste se
 aleja de 1 (línea mal asignada) y si el equipo entrega datos fuera de rango.
 
-De la guía de calibración de Ocean (MNL-1015) salen el polinomio de orden 3,
-los picos sin saturar y la prioridad a las líneas prominentes que
-lista Ocean (Hg-Ar: MNL-1015; Xe: guía de las lámparas AR-2…XE-2, solo Xe I).
+De la guía de calibración de Ocean (MNL-1015) salen el polinomio de orden 3 y
+los picos sin saturar. La prioridad a las líneas prominentes sale de las listas
+de Ocean (Hg-Ar: manual de la HG-1; Xe: guía de las lámparas AR-2…XE-2, solo Xe I).
 
 ## Coeficientes de fábrica
 

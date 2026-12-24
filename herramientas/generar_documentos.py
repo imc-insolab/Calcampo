@@ -74,8 +74,8 @@ PENDIENTES: tuple[Pendiente, ...] = (
     Pendiente("P-02", "Aprobar el PR de esta revisión",
               "Va después del PR 11, porque parte de él.", "Insolab"),
     Pendiente("P-03", "Confirmar la frase «Regla de decisión tomada de ILAC G8»",
-              "La eligió Claude para que el reporte no parezca una certificación. Alternativas: «Regla de decisión: "
-              "banda de guarda igual a U (ver ILAC-G8:09/2019)», o no nombrar ILAC.", "Insolab"),
+              "La eligió Claude para que el reporte no parezca una certificación. ILAC-G8:09/2019 describe las dos "
+              "reglas de la app, así que la frase es correcta. Alternativa: no nombrar ILAC.", "Insolab"),
     Pendiente("P-04", "Completar el formato ST-FO-05", "Faltan el logo, la versión y la fecha. Se cargan en la app, "
               "no en el repositorio, que es público.", "Insolab"),
     Pendiente("P-05", "Instalar la versión nueva en COMERCIAL1", "Después de fusionar, solo con git pull.", "Claude"),
@@ -93,9 +93,10 @@ PENDIENTES: tuple[Pendiente, ...] = (
     Pendiente("P-10", "Decidir qué muestra el anexo del reporte al cliente",
               "Hoy muestra toda la tabla de fundamentos, sin decir cuáles son supuestos. Opciones: dejarlo así, "
               "resumirlo o indicar también los supuestos.", "Insolab"),
-    Pendiente("P-11", "Leer el texto completo de las fuentes",
-              "ILAC-G8, GUM y algunas páginas de Ocean y Newport se comprobaron solo por extractos o no se han abierto. "
-              "En la bibliografía se indica cuáles.", "Claude"),
+    Pendiente("P-11", "Leer el texto completo de las fuentes que faltan",
+              "Ya se leyeron ILAC-G8, MNL-1015 y los apartados citados de la GUM. Las páginas de Ocean rechazan el "
+              "acceso automático; esas, Newport y los artículos siguen comprobados por extractos o sin abrir, como "
+              "indica la bibliografía.", "Claude"),
     Pendiente("P-12", "Pasar todo a la versión principal con el PR 1",
               "Al final. Antes hay que actualizar su descripción, que quedó antigua.", "Insolab"),
 )

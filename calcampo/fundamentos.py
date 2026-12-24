@@ -55,6 +55,7 @@ class Fuente:
 
 
 _COMPLETO = "Texto leído al hacer la investigación (dic. 2026)."
+_LEIDO = "Texto completo leído el 24-dic-2026."
 _EXTRACTO = "Comprobado el 24-dic-2026 con extractos del buscador; falta releer el texto completo."
 _SIN_TEXTO = "Cita conocida; el texto completo no se ha abierto en este proyecto."
 
@@ -63,8 +64,8 @@ FUENTES: dict[str, Fuente] = {
         f"Wavelength Calibration Quick Start Guide, {GUIA_OCEAN}", "Ocean Optics", "2026",
         "https://www.oceanoptics.com/wp-content/uploads/2026/02/"
         "MNL-1015-Wavelength-Calibration-QSG-Rev-A_OceanOptics_Feb2026.pdf",
-        "polinomio de orden 3, lista de líneas prominentes de Hg-Ar, R² «muy cercano a 1», recalibrar al cambiar "
-        "la ranura.", _COMPLETO),
+        "polinomio de orden 3; ejemplo con 17 líneas de Hg y Ar entre 253,65 y 751,47 nm; R² «muy cercano a 1»; la λ "
+        "deriva con el tiempo y el ambiente; recalibrar al cambiar la ranura.", _LEIDO),
     "MNL1025": Fuente(
         "OceanDirect Programming Manual, MNL-1025", "Ocean Insight", "2022", None,
         "el oscuro eléctrico y la no linealidad vienen activados por defecto (p. 15); algunos equipos informan la "
@@ -107,11 +108,13 @@ FUENTES: dict[str, Fuente] = {
         "Guía para la expresión de la incertidumbre de medida (GUM), JCGM 100:2008", "JCGM / BIPM", "2008",
         "https://www.bipm.org/en/committees/jc/jcgm/publications",
         "evaluación tipo A y B, ley de propagación, factor de cobertura k y grados de libertad efectivos (anexo G).",
-        _SIN_TEXTO),
+        "Leída el 24-dic-2026 en los apartados que se citan: 4.2.3, 4.3.7, 5.1.2, 6.3.1 y G.6.6."),
     "ILAC_G8": Fuente(
         "ILAC-G8:09/2019, Guidelines on Decision Rules and Statements of Conformity", "ILAC", "2019",
         "https://ilac.org/publications-and-resources/ilac-guidance-series/",
-        "aceptación simple y aceptación con banda de guarda.", _EXTRACTO),
+        "con banda de guarda w = U el riesgo de aceptar algo no conforme es menor de 2,5 % (tabla 1); con aceptación "
+        "simple puede llegar a 50 % (4.1). La especificación y la regla se acuerdan con el cliente antes de medir "
+        "(apartado 7).", "Leída el 24-dic-2026: apartados 1 a 5.2 y 7."),
     "ROBERTSON17": Fuente(
         "Detector sampling of optical/IR spectra: how many pixels per FWHM?, PASA 34, e035", "Robertson", "2017",
         "https://doi.org/10.1017/pasa.2017.29",
@@ -200,10 +203,11 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
     ),
     Fundamento(
         tema="Líneas prominentes",
-        valor="Lista de Ocean para Hg-Ar y Xe (solo Xe I)",
+        valor="Lista de Ocean para Hg-Ar (manual HG-1) y Xe (solo Xe I)",
         donde="lineas.py",
         tipo="fabricante",
-        respaldo="El emparejamiento empieza por las líneas que Ocean indica como más prominentes.",
+        respaldo="El emparejamiento empieza por las líneas que Ocean indica como más prominentes. La lista está en el "
+                 "manual de la HG-1; la guía MNL-1015 solo usa 17 líneas de ejemplo, hasta 751,47 nm.",
         fuentes=("MNL1015", "HG1"),
     ),
     Fundamento(
@@ -488,8 +492,9 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
         tipo="criterio",
         respaldo="Ocean no publica una tolerancia de longitud de onda para el usuario. No se encontró ninguna "
                  "fuente que fije 0,5: fue un ejemplo de Claude en el plan inicial. En el SR2 de Insolab equivale "
-                 "a ± 0,82 nm, unas 9 veces el error RMS que queda después de calibrar.",
-        fuentes=("INSOLAB", "PRUEBA_SR2"),
+                 "a ± 0,82 nm, unas 9 veces el error RMS que queda después de calibrar. ILAC-G8 (apartado 7) pide "
+                 "que la tolerancia corresponda a un requisito acordado con el cliente.",
+        fuentes=("INSOLAB", "PRUEBA_SR2", "ILAC_G8"),
         confirmado="la tolerancia se calcula de la resolución del equipo (8-dic-2026)",
         supuesto="S-01",
         opciones="Opciones: (a) mantener 0,5; (b) otro factor, por ejemplo 0,25 (± 0,41 nm en ese SR2); (c) un "
@@ -639,14 +644,14 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
         valor="u_c = √(Σ u²); U = 2 · u_c",
         donde="calibracion.py",
         tipo="norma",
-        respaldo="Ley de propagación para componentes no correlacionadas (GUM 5.1.2) y factor de cobertura k = 2 "
-                 "(GUM 6.2–6.3). k = 2 da ≈ 95 % si los grados de libertad son suficientes; con 5 lecturas y la "
-                 "repetibilidad como componente dominante haría falta un k mayor (GUM, anexo G). En simulación U "
-                 "cubrió la desviación real en todos los casos.",
+        respaldo="Ley de propagación para componentes no correlacionadas (GUM 5.1.2). La GUM permite k = 2 para ≈ 95 % si "
+                 "hay varias componentes de tamaño parecido y más de 10 grados de libertad efectivos (G.6.6). Calcampo "
+                 "no comprueba esa condición: domina una sola componente, la del muestreo o la del polinomio. En "
+                 "simulación U cubrió la desviación real en todos los casos.",
         fuentes=("GUM", "SIMULACION"),
         supuesto="S-04",
-        opciones="Propuesta: mantener k = 2, porque hoy no domina la repetibilidad. Alternativa: calcular k con "
-                 "los grados de libertad efectivos.",
+        opciones="Propuesta: mantener k = 2 y que la app avise cuando los grados de libertad efectivos sean 10 o "
+                 "menos. Alternativa: calcular k con esos grados de libertad.",
         prioridad=True,
     ),
     Fundamento(
@@ -667,12 +672,14 @@ FUNDAMENTOS: tuple[Fundamento, ...] = (
         valor="banda de guarda w = U (por defecto) o aceptación simple w = 0; elegible",
         donde="calibracion.py (REGLAS_DECISION)",
         tipo="norma",
-        respaldo="Reglas de decisión de ILAC-G8. «Sin margen»: la desviación cumple pero U no cabe en la "
-                 "tolerancia.",
+        respaldo="Son dos reglas de ILAC-G8. Con w = U el riesgo de aceptar algo no conforme es menor de 2,5 %; con "
+                 "aceptación simple puede llegar a 50 %. «Sin margen»: la desviación cumple pero U no cabe en la "
+                 "tolerancia. ILAC-G8 pide acordar la regla con el cliente antes de medir.",
         fuentes=("ILAC_G8", "INSOLAB"),
         confirmado="que el usuario pueda elegir la regla (13-dic-2026)",
         supuesto="S-37",
-        opciones="Propuesta: mantener la banda de guarda por defecto. Alternativa: aceptación simple por defecto.",
+        opciones="Propuesta: mantener la banda de guarda por defecto y registrar en el reporte que la regla y la "
+                 "tolerancia se acordaron con el cliente. Alternativa: aceptación simple por defecto.",
         prioridad=True,
     ),
     Fundamento(
